@@ -153,29 +153,37 @@ export const MAYA_BLUEPRINT: ProfileBlueprint = {
       timeSensitive: true,
     },
   ],
-  spendPatterns: ["coffee_stack", "nightlife"],
+  spendPatterns: [
+    "coffee_stack",
+    "nightlife",
+    "heavy_delivery",
+    "rideshare_habit",
+    "bnpl_shopping",
+    "subscription_creep",
+  ],
   recentShocks: [],
 };
 
 /**
  * Jordan — freshman with necessary bills and a structural income hole.
- * Story: dorm + meal + tuition are non-negotiable. Lifestyle tips cannot
- * fix a deficit. First move is always a loan / aid bridge; then a year of
- * honest cashflow lets her grow breathing room and fund one real goal.
+ * Story: dorm + meal + tuition are non-negotiable. First goal is solvency
+ * (income ≥ bills) via earn + cut-waste tips — no aid-bridge loan in the demo.
+ * Lifestyle goals stay locked until the books clear.
  */
 export const JORDAN_BLUEPRINT: ProfileBlueprint = {
   id: "jordan",
   tagline: "Freshman · bills first · path to solvency",
   lifeSituation:
-    "Jordan’s dorm, meal plan, and tuition are required — cutting coffee won’t close the hole. A Direct Loan refund was spent like fun money; parents cut Venmo; Rec Center shifts are spotty. Checking is nearly empty. Closer blocks lifestyle tips until she accepts a sized student loan / aid bridge. The bridge only stops the bleed (cashflow ≈ $0) — she still needs earn tips (extra Rec Center shifts, weekend dining, tutoring) so checking and freedom can climb out of the red over the year.",
+    "Jordan’s dorm, meal plan, and tuition are required — cutting coffee won’t close the hole alone. Parents cut Venmo; Rec Center shifts are spotty; she’s burning cash on Equinox, Whole Foods, and subscriptions while the meal plan sits unused. Checking is thin. First goal: get income above bills (solvency) by earning more and cutting waste — no loan theater. New lifestyle goals stay taped off until the books clear.",
   arc: "course_correct",
   name: "Jordan",
   age: 18,
   collegeYear: 1,
   demoToday: "2026-08-23",
   useMayaSophomoreSeed: false,
+  skipIncomeBridge: true,
   checkingBalance: 285,
-  goalReserveBalance: 40,
+  goalReserveBalance: 0,
   riskReserveBalance: 12,
   dailyContributionRate: 0,
   typicalDiscretionaryPerDay: 38,
@@ -183,16 +191,16 @@ export const JORDAN_BLUEPRINT: ProfileBlueprint = {
     {
       id: "inc-campus",
       label: "Rec Center shifts",
-      amount: 160,
+      amount: 180,
       cadence: "biweekly",
       source: "Campus Job Direct Deposit",
       landsInChecking: true,
-      note: "Missed 2 of last 4 shifts",
+      note: "Missed shifts lately — room to pick up more",
     },
     {
       id: "inc-parents",
       label: "Parent Venmo (cut)",
-      amount: 75,
+      amount: 100,
       cadence: "monthly",
       source: "Venmo",
       landsInChecking: true,
@@ -207,22 +215,39 @@ export const JORDAN_BLUEPRINT: ProfileBlueprint = {
       landsInChecking: true,
       note: "Most of the refund already spent",
     },
+    {
+      id: "inc-grant",
+      label: "Grant · tuition offset",
+      amount: 400,
+      cadence: "monthly",
+      source: "Bursar credit",
+      landsInChecking: false,
+      note: "Partial grant — reduces billed tuition, not free cash",
+    },
   ],
-  nextPaycheckAmount: 160,
+  nextPaycheckAmount: 180,
   nextPaycheckDate: "2026-08-29",
   useCollegePhaseDefaults: true,
   goals: [
     {
-      name: "Used laptop for classes",
-      targetPrice: 650,
-      fundedAmount: 40,
-      category: "School",
+      id: "goal-solvency",
+      name: "Reach financial solvency",
+      targetPrice: 1000,
+      fundedAmount: 0,
+      category: "Other",
       priority: 1,
-      optionalTargetDate: "2026-10-15",
-      timeSensitive: false,
+      timeSensitive: true,
+      isSolvencyGoal: true,
     },
   ],
-  spendPatterns: ["heavy_delivery", "rideshare_habit", "bnpl_shopping"],
+  spendPatterns: [
+    "heavy_delivery",
+    "rideshare_habit",
+    "bnpl_shopping",
+    "subscription_creep",
+    "coffee_stack",
+    "nightlife",
+  ],
   recentShocks: [
     { label: "Klarna sneakers", amount: 85, category: "shopping", daysAgo: 12 },
     { label: "Urgent care co-pay", amount: 40, category: "health", daysAgo: 28 },

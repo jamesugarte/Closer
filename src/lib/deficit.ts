@@ -199,16 +199,16 @@ export function enforceDeficitPriority(
     if (r.category === "goal-health") return r;
     if (
       r.status === "pending" &&
-      (r.kind === "spend_pattern" ||
-        r.kind === "surplus_allocation" ||
+      (r.kind === "surplus_allocation" ||
         r.kind === "reallocation" ||
         r.kind === "portfolio" ||
         r.kind === "pace" ||
-        r.kind === "risk_avoidance" ||
         r.kind === "good_job_bonus")
     ) {
       return { ...r, status: "superseded" as const };
     }
+    // Keep spend_pattern + risk_avoidance — cutting waste helps checking
+    // even when the structural fix is still the aid bridge.
     return r;
   });
 
@@ -225,7 +225,12 @@ export function enforceDeficitPriority(
 
 /** True when this tip is allowed while cashflow is negative. */
 export function tipAllowedDuringDeficit(kind: Recommendation["kind"]): boolean {
-  return kind === "income_bridge" || kind === "income_growth";
+  return (
+    kind === "income_bridge" ||
+    kind === "income_growth" ||
+    kind === "spend_pattern" ||
+    kind === "risk_avoidance"
+  );
 }
 
 /**

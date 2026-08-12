@@ -130,6 +130,7 @@ export function shortfallToComplete(
 /**
  * Recommend moving free-to-spend into the goal reserve.
  * This is a first-class “get closer” path alongside habit tips.
+ * Always uses live targetPrice / fundedAmount — never a stale leftover.
  */
 export function buildSurplusAllocationRecommendation(input: {
   goal: Goal;
@@ -141,24 +142,29 @@ export function buildSurplusAllocationRecommendation(input: {
   history?: Recommendation[];
 }): Recommendation | null {
   const { goal, user, risk, goals, makeId, history = [] } = input;
-  if (goal.purchased || goal.completed) return null;
+  if (goal.purchased || goal.completed || goal.isSolvencyGoal) return null;
   // Never recommend moving “free” cash while income < bills
   if (isRunningDeficit(user, goals, input.demoToday)) return null;
 
   const remaining = remainingAmount(goal.fundedAmount, goal.targetPrice);
   if (remaining <= 0) return null;
 
-  const tipKey = "surplus-allocate";
-  const already = history.some(
+  const tipKey = `surplus-allocate-${goal.id}`;
+  const legacyKey = "surplus-allocate";
+  const alreadyDone = history.some(
     (r) =>
       r.goalId === goal.id &&
-      r.tipKey === tipKey &&
-      (r.status === "pending" ||
-        r.status === "accepted" ||
-        r.status === "rejected" ||
-        r.status === "superseded")
+      (r.tipKey === tipKey || r.tipKey === legacyKey) &&
+      (r.status === "accepted" || r.status === "rejected")
   );
-  if (already) return null;
+  if (alreadyDone) return null;
+
+  const pending = history.find(
+    (r) =>
+      r.goalId === goal.id &&
+      (r.tipKey === tipKey || r.tipKey === legacyKey) &&
+      r.status === "pending"
+  );
 
   const breakdown = surplusBreakdown(user, risk, goals);
   // Only unallocated cash can move without raiding other goals' pots
@@ -173,7 +179,7 @@ export function buildSurplusAllocationRecommendation(input: {
     : daysFromSavings(amount, Math.max(1, user.dailyContributionRate));
 
   return {
-    id: makeId(),
+    id: pending?.id ?? makeId(),
     tipKey,
     repeatable: false,
     kind: "surplus_allocation",
@@ -181,8 +187,8 @@ export function buildSurplusAllocationRecommendation(input: {
       ? `Finish ${goal.name} from free-to-spend`
       : `Put ${formatMoney(amount)} of free cash toward ${goal.name}`,
     description: coversAll
-      ? `You have ${formatMoney(breakdown.unallocated)} flexible after bills, other goal pots, and risk — enough to move the remaining ${formatMoney(remaining)} into ${goal.name} today without cutting habits.`
-      : `Flexible cash is ${formatMoney(breakdown.unallocated)}. Move ${formatMoney(amount)} from checking into ${goal.name}’s reserve to get closer without waiting on coffee/shuttle tips.`,
+      ? `You have ${formatMoney(breakdown.unallocated)} flexible after bills, other goal pots, and risk — enough to move the remaining ${formatMoney(remaining)} into ${goal.name} today (target ${formatMoney(goal.targetPrice)}, already funded ${formatMoney(goal.fundedAmount)}).`
+      : `Flexible cash is ${formatMoney(breakdown.unallocated)}. Move ${formatMoney(amount)} from checking into ${goal.name} (still need ${formatMoney(remaining)} of ${formatMoney(goal.targetPrice)}).`,
     savingsAmount: amount,
     estimatedDaysGained: Math.max(1, daysGained),
     disruptionScore: 1,
@@ -190,6 +196,45 @@ export function buildSurplusAllocationRecommendation(input: {
     lifestyleImpact: "Low",
     status: "pending",
     goalId: goal.id,
-    evidenceSummary: `Flexible ${formatMoney(breakdown.unallocated)} · still to fund ${formatMoney(remaining)}`,
+    evidenceSummary: `Flexible ${formatMoney(breakdown.unallocated)} · still to fund ${formatMoney(remaining)} · target ${formatMoney(goal.targetPrice)} · funded ${formatMoney(goal.fundedAmount)}`,
   };
+}
+
+/**
+ * Rewrite pending surplus tips so they track live goal price / funding.
+ * Call after trade-offs or contributions change the pot.
+ */
+export function refreshSurplusAllocationTips(input: {
+  recommendations: Recommendation[];
+  user: UserProfile;
+  risk: RiskState;
+  goals: Goal[];
+  demoToday: string;
+  makeId: () => string;
+}): Recommendation[] {
+  const { recommendations, user, risk, goals, demoToday, makeId } = input;
+
+  return recommendations.map((r) => {
+    if (r.status !== "pending" || r.kind !== "surplus_allocation") return r;
+
+    const goal = goals.find((g) => g.id === r.goalId && !g.purchased);
+    if (!goal) return { ...r, status: "superseded" as const };
+
+    const remaining = remainingAmount(goal.fundedAmount, goal.targetPrice);
+    if (remaining <= 0) return { ...r, status: "superseded" as const };
+
+    const fresh = buildSurplusAllocationRecommendation({
+      goal,
+      user,
+      risk,
+      goals,
+      demoToday,
+      makeId: () => r.id,
+      // Exclude this pending row so rebuild isn't blocked; keep accepts/rejects
+      history: recommendations.filter((x) => x.id !== r.id),
+    });
+
+    if (!fresh) return { ...r, status: "superseded" as const };
+    return { ...fresh, id: r.id, status: "pending" as const };
+  });
 }

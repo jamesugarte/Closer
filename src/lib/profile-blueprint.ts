@@ -127,6 +127,8 @@ export interface BlueprintGoal {
   priority: number;
   /** Fixed deadline — do not slide in portfolio tips */
   timeSensitive?: boolean;
+  /** Cover bills with income — not a shopping goal */
+  isSolvencyGoal?: boolean;
 }
 
 export interface BlueprintShock {
@@ -174,4 +176,6 @@ export interface ProfileBlueprint {
   recentShocks: BlueprintShock[];
   riskMonthlyBudget?: number;
   connectedSources?: string[];
+  /** When true, never offer the aid-bridge loan tip (earn+cuts path). */
+  skipIncomeBridge?: boolean;
 }

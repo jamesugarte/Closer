@@ -15,6 +15,43 @@ interface RecommendationCardProps {
   onReject: () => void;
 }
 
+function TimeGainPair({
+  nowDays,
+  ongoingDays,
+  monthly,
+}: {
+  nowDays: number;
+  ongoingDays?: number;
+  monthly?: number;
+}) {
+  const showOngoing = (ongoingDays ?? 0) > nowDays && (monthly ?? 0) > 0;
+  return (
+    <div className="mt-3 grid grid-cols-2 gap-2">
+      <div className="rounded-2xl bg-white/70 px-3 py-2.5">
+        <p className="text-[10px] font-medium uppercase tracking-wide text-[var(--muted)]">
+          This accept
+        </p>
+        <p className="font-display text-lg font-semibold text-[var(--accent-deep)]">
+          +{nowDays}d
+        </p>
+      </div>
+      <div className="rounded-2xl bg-white/70 px-3 py-2.5">
+        <p className="text-[10px] font-medium uppercase tracking-wide text-[var(--muted)]">
+          If you keep it up
+        </p>
+        <p className="font-display text-lg font-semibold text-[var(--accent-deep)]">
+          {showOngoing ? `~${ongoingDays}d` : "—"}
+        </p>
+        {showOngoing && monthly != null && monthly > 0 && (
+          <p className="text-[10px] text-[var(--muted)]">
+            {formatMoney(monthly)}/mo · semester
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function RecommendationCard({
   recommendation,
   newDateISO,
@@ -24,6 +61,14 @@ export function RecommendationCard({
 }: RecommendationCardProps) {
   const { state } = useApp();
   const studentName = state.user.name;
+  const isSpend =
+    recommendation.kind === "spend_pattern" ||
+    recommendation.kind === "risk_avoidance";
+  const isGrowth = recommendation.kind === "income_growth";
+  const showTimePair = isSpend || isGrowth;
+  const ongoing = recommendation.estimatedDaysGainedOngoing;
+  const monthly = recommendation.monthlyRecurringSavings;
+
   if (feedback === "accepted") {
     const isRealloc = recommendation.kind === "reallocation";
     const isPortfolio = recommendation.kind === "portfolio";
@@ -35,7 +80,7 @@ export function RecommendationCard({
           <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[var(--accent)] text-white">
             <Check className="h-5 w-5" />
           </div>
-          <div>
+          <div className="min-w-0 flex-1">
             <p className="font-display text-lg font-semibold text-[var(--accent-deep)]">
               {isBridge
                 ? "Bills covered by aid bridge."
@@ -45,7 +90,9 @@ export function RecommendationCard({
                     ? "Trade-off approved."
                     : isPortfolio
                       ? "Portfolio updated."
-                      : `${recommendation.estimatedDaysGained} days closer.`}
+                      : isSpend || isGrowth
+                        ? `+${recommendation.estimatedDaysGained} days now.`
+                        : `${recommendation.estimatedDaysGained} days closer.`}
             </p>
             <p className="mt-1 text-sm text-[var(--muted)]">
               {isBridge
@@ -56,8 +103,17 @@ export function RecommendationCard({
                     ? recommendation.description
                     : isRealloc
                       ? `${formatMoney(recommendation.savingsAmount)} rearranged. ${formatLongDate(newDateISO)}.`
-                      : `${formatMoney(recommendation.savingsAmount)} → reserve. ${formatLongDate(newDateISO)}.`}
+                      : isSpend
+                        ? recommendation.description
+                        : `${formatMoney(recommendation.savingsAmount)} → reserve. ${formatLongDate(newDateISO)}.`}
             </p>
+            {showTimePair && (
+              <TimeGainPair
+                nowDays={recommendation.estimatedDaysGained}
+                ongoingDays={ongoing}
+                monthly={monthly}
+              />
+            )}
           </div>
         </div>
       </Card>
@@ -84,11 +140,13 @@ export function RecommendationCard({
                 Save {formatMoney(recommendation.savingsAmount)}
               </span>
               <span className="rounded-full bg-black/[0.04] px-2.5 py-1">
-                Gain {recommendation.estimatedDaysGained} days
+                +{recommendation.estimatedDaysGained}d now
               </span>
-              <span className="rounded-full bg-black/[0.04] px-2.5 py-1">
-                Impact: {recommendation.lifestyleImpact}
-              </span>
+              {(ongoing ?? 0) > 0 && (
+                <span className="rounded-full bg-black/[0.04] px-2.5 py-1">
+                  ~{ongoing}d if you keep it up
+                </span>
+              )}
             </div>
             <div className="mt-4 grid grid-cols-2 gap-2">
               <Button onClick={onAccept} size="full">
@@ -145,70 +203,108 @@ export function RecommendationCard({
         </p>
       )}
 
-      <div className="mt-4 grid grid-cols-3 gap-2">
-        <div className="rounded-2xl bg-[var(--accent-soft)]/70 px-2.5 py-2.5 text-center">
-          <p className="text-[10px] font-medium uppercase tracking-wide text-[var(--muted)]">
-          {recommendation.kind === "income_bridge"
+      {showTimePair ? (
+        <div className="mt-4 grid grid-cols-3 gap-2">
+          <div className="rounded-2xl bg-[var(--accent-soft)]/70 px-2.5 py-2.5 text-center">
+            <p className="text-[10px] font-medium uppercase tracking-wide text-[var(--muted)]">
+              Save
+            </p>
+            <p className="font-display text-sm font-semibold text-[var(--accent-deep)]">
+              {formatMoney(recommendation.savingsAmount)}
+            </p>
+          </div>
+          <div className="rounded-2xl bg-[var(--accent-soft)]/70 px-2.5 py-2.5 text-center">
+            <p className="text-[10px] font-medium uppercase tracking-wide text-[var(--muted)]">
+              Now
+            </p>
+            <p className="font-display text-sm font-semibold text-[var(--accent-deep)]">
+              +{recommendation.estimatedDaysGained}d
+            </p>
+          </div>
+          <div className="rounded-2xl bg-[var(--accent-soft)]/70 px-2.5 py-2.5 text-center">
+            <p className="text-[10px] font-medium uppercase tracking-wide text-[var(--muted)]">
+              Keep it up
+            </p>
+            <p className="font-display text-sm font-semibold text-[var(--accent-deep)]">
+              {(ongoing ?? 0) > 0 ? `~${ongoing}d` : "—"}
+            </p>
+            {(monthly ?? 0) > 0 && (
+              <p className="text-[9px] text-[var(--muted)]">
+                {formatMoney(monthly!)}/mo
+              </p>
+            )}
+          </div>
+        </div>
+      ) : (
+        <div className="mt-4 grid grid-cols-3 gap-2">
+          <div className="rounded-2xl bg-[var(--accent-soft)]/70 px-2.5 py-2.5 text-center">
+            <p className="text-[10px] font-medium uppercase tracking-wide text-[var(--muted)]">
+              {recommendation.kind === "income_bridge"
                 ? "Loan"
                 : recommendation.kind === "income_growth"
                   ? "+/mo"
-                : recommendation.kind === "reallocation"
-                ? "Move"
-                : recommendation.kind === "surplus_allocation"
-                  ? "Allocate"
-                  : recommendation.kind === "portfolio"
-                    ? "Adjust"
-                    : "Save"}
-          </p>
-          <p className="font-display text-sm font-semibold text-[var(--accent-deep)]">
-            {formatMoney(recommendation.savingsAmount)}
-          </p>
+                  : recommendation.kind === "reallocation"
+                    ? "Move"
+                    : recommendation.kind === "surplus_allocation"
+                      ? "Allocate"
+                      : recommendation.kind === "portfolio"
+                        ? "Adjust"
+                        : "Save"}
+            </p>
+            <p className="font-display text-sm font-semibold text-[var(--accent-deep)]">
+              {formatMoney(recommendation.savingsAmount)}
+            </p>
+          </div>
+          <div className="rounded-2xl bg-[var(--accent-soft)]/70 px-2.5 py-2.5 text-center">
+            <p className="text-[10px] font-medium uppercase tracking-wide text-[var(--muted)]">
+              New date
+            </p>
+            <p className="font-display text-sm font-semibold text-[var(--accent-deep)]">
+              {formatLongDate(newDateISO)}
+            </p>
+          </div>
+          <div className="rounded-2xl bg-[var(--accent-soft)]/70 px-2.5 py-2.5 text-center">
+            <p className="text-[10px] font-medium uppercase tracking-wide text-[var(--muted)]">
+              Impact
+            </p>
+            <p className="font-display text-sm font-semibold text-[var(--accent-deep)]">
+              {recommendation.lifestyleImpact}
+            </p>
+          </div>
         </div>
-        <div className="rounded-2xl bg-[var(--accent-soft)]/70 px-2.5 py-2.5 text-center">
-          <p className="text-[10px] font-medium uppercase tracking-wide text-[var(--muted)]">
-            New date
-          </p>
-          <p className="font-display text-sm font-semibold text-[var(--accent-deep)]">
-            {formatLongDate(newDateISO)}
-          </p>
-        </div>
-        <div className="rounded-2xl bg-[var(--accent-soft)]/70 px-2.5 py-2.5 text-center">
-          <p className="text-[10px] font-medium uppercase tracking-wide text-[var(--muted)]">
-            Impact
-          </p>
-          <p className="font-display text-sm font-semibold text-[var(--accent-deep)]">
-            {recommendation.lifestyleImpact}
-          </p>
-        </div>
-      </div>
+      )}
 
       <div className="mt-4 grid grid-cols-2 gap-2">
-        <Button onClick={onAccept} size="full" aria-label={`Gain ${recommendation.estimatedDaysGained} days`}>
+        <Button
+          onClick={onAccept}
+          size="full"
+          aria-label={`Gain ${recommendation.estimatedDaysGained} days`}
+        >
           {recommendation.kind === "income_bridge"
             ? `Cover bills · ${formatMoney(recommendation.savingsAmount)}`
             : recommendation.kind === "income_growth"
               ? `Add ~${formatMoney(recommendation.savingsAmount)}/mo`
-            : recommendation.category === "goal-health"
-              ? recommendation.applyCancelGoal
-                ? "Pause this goal"
-                : recommendation.applyTargetPrice
-                  ? "Right-size"
-                  : recommendation.applyOptionalTargetDate
-                    ? "Push date"
-                    : "Approve"
-              : recommendation.kind === "reallocation"
-              ? `Rearrange · ${recommendation.estimatedDaysGained}d`
-              : recommendation.kind === "portfolio"
-                ? recommendation.applyDailyContributionRate
-                  ? `$${recommendation.applyDailyContributionRate}/day`
-                  : recommendation.applyOptionalTargetDate
-                    ? "Adjust date"
-                    : recommendation.applyTargetPrice
-                      ? "Right-size"
-                      : recommendation.applyPriority
-                        ? "Update rank"
-                        : "Optimize"
-                : `Gain ${recommendation.estimatedDaysGained} days`}
+              : recommendation.category === "goal-health"
+                ? recommendation.applyCancelGoal
+                  ? "Pause this goal"
+                  : recommendation.applyTargetPrice
+                    ? "Right-size"
+                    : recommendation.applyOptionalTargetDate
+                      ? "Push date"
+                      : "Approve"
+                : recommendation.kind === "reallocation"
+                  ? `Rearrange · ${recommendation.estimatedDaysGained}d`
+                  : recommendation.kind === "portfolio"
+                    ? recommendation.applyDailyContributionRate
+                      ? `$${recommendation.applyDailyContributionRate}/day`
+                      : recommendation.applyOptionalTargetDate
+                        ? "Adjust date"
+                        : recommendation.applyTargetPrice
+                          ? "Right-size"
+                          : recommendation.applyPriority
+                            ? "Update rank"
+                            : "Optimize"
+                    : `Gain ${recommendation.estimatedDaysGained} days`}
         </Button>
         <Button onClick={onReject} variant="outline" size="full">
           <X className="h-4 w-4" />

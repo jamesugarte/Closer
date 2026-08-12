@@ -16,10 +16,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!hydrated) return;
-    if (!sessionEntered && !onLogin) {
-      router.replace("/login");
-    } else if (sessionEntered && onLogin) {
-      router.replace("/");
+    try {
+      if (!sessionEntered && !onLogin) {
+        router.replace("/login");
+      } else if (sessionEntered && onLogin) {
+        router.replace("/");
+      }
+    } catch (err) {
+      console.warn("Closer navigation deferred", err);
     }
   }, [hydrated, sessionEntered, onLogin, router]);
 

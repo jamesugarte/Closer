@@ -20,6 +20,7 @@ import {
 import { enforceIncomeGrowthPriority } from "./income-growth";
 import { withSynthesizedHistory } from "./history-synth";
 import { jordanTransactions } from "./jordan-transactions";
+import { syncSolvencyGoal } from "./solvency";
 import type { ProfileBlueprint, SpendPatternId } from "./profile-blueprint";
 import { buildPatternRecommendations, buildRiskProfile } from "./risk";
 import {
@@ -196,6 +197,7 @@ export function buildAppStateFromBlueprint(bp: ProfileBlueprint): AppState {
       createdAt: bp.demoToday,
       priority: g.priority || idx + 1,
       timeSensitive: g.timeSensitive,
+      isSolvencyGoal: g.isSolvencyGoal,
       contributions:
         g.fundedAmount > 0
           ? [
@@ -241,6 +243,14 @@ export function buildAppStateFromBlueprint(bp: ProfileBlueprint): AppState {
       ? baseTx
       : [...shockTx, ...generated].sort((a, b) => (a.date < b.date ? 1 : -1));
 
+  const lifestylePatternKeys = [
+    ...new Set(
+      transactions
+        .map((t) => t.patternKey)
+        .filter((k): k is string => typeof k === "string" && !k.startsWith("shock_"))
+    ),
+  ];
+
   const derived = buildRiskProfile(transactions, bp.name);
   const riskBudget = bp.riskMonthlyBudget ?? derived.suggestedMonthlyBudget;
   const risk = {
@@ -258,27 +268,37 @@ export function buildAppStateFromBlueprint(bp: ProfileBlueprint): AppState {
   };
 
   let recommendations: Recommendation[] = [];
-  if (primaryId) {
-    const g = goalsDraft.find((x) => x.id === primaryId)!;
-    recommendations = buildPatternRecommendations(
-      transactions,
-      Math.max(1, bp.dailyContributionRate || 1),
-      primaryId,
-      g.name
-    ).sort((a, b) => {
-      const scoreA = recommendationScore({
-        estimatedDaysGained: a.estimatedDaysGained,
-        disruptionScore: a.disruptionScore,
-        obligationsProtected: true,
-      });
-      const scoreB = recommendationScore({
-        estimatedDaysGained: b.estimatedDaysGained,
-        disruptionScore: b.disruptionScore,
-        obligationsProtected: true,
-      });
-      return scoreB - scoreA;
+  const tipGoalId = primaryId ?? "__runway__";
+  const primaryGoal = primaryId
+    ? goalsDraft.find((x) => x.id === primaryId)
+    : undefined;
+  const tipGoalName = primaryGoal?.isSolvencyGoal
+    ? "solvency"
+    : primaryGoal?.name ?? "breathing room";
+  // When auto-save is $0 (Jordan), still convert $ → days via a modest runway rate
+  const tipDayRate = Math.max(
+    3,
+    bp.dailyContributionRate || Math.round(bp.typicalDiscretionaryPerDay / 5) || 5
+  );
+  recommendations = buildPatternRecommendations(
+    transactions,
+    tipDayRate,
+    tipGoalId,
+    tipGoalName,
+    []
+  ).sort((a, b) => {
+    const scoreA = recommendationScore({
+      estimatedDaysGained: a.estimatedDaysGained,
+      disruptionScore: a.disruptionScore,
+      obligationsProtected: true,
     });
-  }
+    const scoreB = recommendationScore({
+      estimatedDaysGained: b.estimatedDaysGained,
+      disruptionScore: b.disruptionScore,
+      obligationsProtected: true,
+    });
+    return scoreB - scoreA;
+  });
 
   const activity: ActivityItem[] = [
     {
@@ -308,6 +328,7 @@ export function buildAppStateFromBlueprint(bp: ProfileBlueprint): AppState {
     dailyContributionRate: bp.dailyContributionRate,
     collegeYear: bp.collegeYear,
     incomeStreams: bp.incomeStreams.map((s) => ({ ...s })),
+    lifestylePatternKeys,
     connectedSources: bp.connectedSources ?? [
       "Student Checking",
       "Campus Job Direct Deposit",
@@ -317,56 +338,66 @@ export function buildAppStateFromBlueprint(bp: ProfileBlueprint): AppState {
     ],
   };
 
-  const goals: Goal[] = goalsDraft.map((g) => {
-    const surplus = surplusAvailableForGoal(user, risk, goalsDraft, g.id);
-    const projected = estimatedPurchaseDate(
-      g.fundedAmount,
-      g.targetPrice,
-      Math.max(0, bp.dailyContributionRate),
-      bp.demoToday,
-      surplus
-    );
-    return {
-      ...g,
-      projectedPurchaseDate: projected,
-      originalProjectedDate: projected,
-    };
-  });
+  const goals: Goal[] = syncSolvencyGoal(
+    goalsDraft.map((g) => {
+      const surplus = surplusAvailableForGoal(user, risk, goalsDraft, g.id);
+      const projected = estimatedPurchaseDate(
+        g.fundedAmount,
+        g.targetPrice,
+        Math.max(0, bp.dailyContributionRate),
+        bp.demoToday,
+        surplus
+      );
+      return {
+        ...g,
+        projectedPurchaseDate: projected,
+        originalProjectedDate: projected,
+      };
+    }),
+    user
+  );
 
   if (primaryId) {
     const primary = goals.find((g) => g.id === primaryId)!;
-    const surplusTip = buildSurplusAllocationRecommendation({
-      goal: primary,
-      user,
-      risk,
-      goals,
-      demoToday: bp.demoToday,
-      makeId: () => uid("rec-surplus"),
-      history: recommendations,
-    });
-    if (surplusTip) recommendations = [surplusTip, ...recommendations];
+    if (!primary.isSolvencyGoal) {
+      const surplusTip = buildSurplusAllocationRecommendation({
+        goal: primary,
+        user,
+        risk,
+        goals,
+        demoToday: bp.demoToday,
+        makeId: () => uid("rec-surplus"),
+        history: recommendations,
+      });
+      if (surplusTip) recommendations = [surplusTip, ...recommendations];
+    }
   }
 
-  // Hard gate: deficit profiles only get the income-bridge / loan tip
-  recommendations = enforceDeficitPriority(
-    recommendations,
-    user,
-    goals,
-    bp.demoToday,
-    () => uid("rec")
-  );
-  const bridge = buildDeficitLoanRecommendation({
-    user,
-    goals,
-    demoToday: bp.demoToday,
-    makeId: () => uid("rec-bridge"),
-    history: recommendations,
-  });
-  if (
-    bridge &&
-    !recommendations.some((r) => r.tipKey === bridge.tipKey && r.status === "pending")
-  ) {
-    recommendations = [bridge, ...recommendations];
+  // Hard gate: deficit profiles get the income-bridge — unless this persona
+  // is on the earn+cuts path (Jordan demo skips the loan).
+  if (!bp.skipIncomeBridge) {
+    recommendations = enforceDeficitPriority(
+      recommendations,
+      user,
+      goals,
+      bp.demoToday,
+      () => uid("rec")
+    );
+    const bridge = buildDeficitLoanRecommendation({
+      user,
+      goals,
+      demoToday: bp.demoToday,
+      makeId: () => uid("rec-bridge"),
+      history: recommendations,
+    });
+    if (
+      bridge &&
+      !recommendations.some(
+        (r) => r.tipKey === bridge.tipKey && r.status === "pending"
+      )
+    ) {
+      recommendations = [bridge, ...recommendations];
+    }
   }
 
   const healthReport = assessPortfolioGoalHealth({
@@ -418,6 +449,7 @@ export function buildAppStateFromBlueprint(bp: ProfileBlueprint): AppState {
     homeRecommendationFeedback: null,
     demoCompletedPurchase: false,
     personaId: bp.id,
+    goalPlanMode: bp.id === "maya" ? "unset" : "flexible",
   };
 
   // Maya: health faded as goals piled up. Jordan: climbing out of a hole.

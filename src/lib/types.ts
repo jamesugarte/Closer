@@ -97,8 +97,9 @@ export interface Recommendation {
    */
   tipKey?: string;
   /**
-   * Habit tips (coffee, shuttle) may return next month.
-   * One-shots (gear rental, cancel Canva) never regenerate after resolved.
+   * Habit tips that were accepted never regenerate.
+   * One-shots (cancel Equinox, trim subs) also stay dead after reject.
+   * Only unresolved repeatable habits can return next month.
    */
   repeatable?: boolean;
   /** Portfolio tip: on accept, set this want-by date on goalId */
@@ -126,6 +127,14 @@ export interface Recommendation {
   /** Income-growth: bump existing stream id */
   applyIncomeBumpId?: string;
   applyIncomeBumpBy?: number;
+  /**
+   * If she keeps the habit, approx $/mo ongoing (cancel gym, cut Whole Foods cadence, etc.).
+   */
+  monthlyRecurringSavings?: number;
+  /**
+   * Days gained over ~one semester (4 mo) if she keeps accepting / keeping the habit.
+   */
+  estimatedDaysGainedOngoing?: number;
 }
 
 export interface GoalContribution {
@@ -165,6 +174,11 @@ export interface Goal {
    * When omitted, inferred from name/category.
    */
   timeSensitive?: boolean;
+  /**
+   * Special goal: cover bills with income (Jordan). Progress tracks
+   * liquid income vs net obligations — not a shopping purchase.
+   */
+  isSolvencyGoal?: boolean;
 }
 
 export interface ActivityItem {
@@ -234,6 +248,16 @@ export interface UserProfile {
   collegeYear: 1 | 2 | 3 | 4;
   /** Named income streams that fund checking / bills */
   incomeStreams: IncomeStream[];
+  /**
+   * Spend patternKeys permanently curbed by accepted tips
+   * (e.g. "gym" after Cancel Equinox) — never re-tip / re-burn those.
+   */
+  curbedPatternKeys?: string[];
+  /**
+   * Active lifestyle patterns this student actually has
+   * (from intake / seed) — month sim won't invent DoorDash if she never had it.
+   */
+  lifestylePatternKeys?: string[];
 }
 
 /** Where Maya’s money comes from — powers the Income accordion */
@@ -292,4 +316,11 @@ export interface AppState {
   demoCompletedPurchase: boolean;
   /** Which intake persona / custom profile bootstrapped this session */
   personaId?: string;
+  /**
+   * Maya Goals path: flexible tips vs locked guaranteed spend plan.
+   * unset → show first-visit chooser on Goals.
+   */
+  goalPlanMode?: "unset" | "flexible" | "guaranteed";
+  /** Daily burn before locking guaranteed mode (restore on switch back) */
+  burnBeforeGuaranteed?: number;
 }

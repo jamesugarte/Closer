@@ -29,6 +29,7 @@ export default function RecommendationsPage() {
     rejectRecommendation,
     primaryGoal,
     goalHealth,
+    canAddGoals,
   } = useApp();
 
   const pending = useMemo(() => {
@@ -62,7 +63,7 @@ export default function RecommendationsPage() {
         <div className="rounded-2xl border border-black/5 bg-white/80 px-4 py-5 text-sm text-[var(--muted)]">
           You&apos;re caught up. Advance time on the Master Key or add a goal to
           surface new tips.
-          {!goalHealth.locked && (
+          {!goalHealth.locked && canAddGoals && (
             <Link href="/goals/new" className="mt-3 block">
               <Button variant="outline" size="full">
                 Add a goal

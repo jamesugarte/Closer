@@ -52,11 +52,20 @@ import {
 import {
   applyIncomeBridgeLoan,
   isRunningDeficit,
+  tipAllowedDuringDeficit,
 } from "@/lib/deficit";
 import {
   applyIncomeGrowth,
   enforceIncomeGrowthPriority,
 } from "@/lib/income-growth";
+import { mergeCurbedPatterns } from "@/lib/risk";
+import { applyTipHabitToUser } from "@/lib/habit-curb";
+import {
+  canCreateLifestyleGoals,
+  isSolvencyGoal,
+  solvencyCoveragePct,
+  tipAppliesAsHabitBurn,
+} from "@/lib/solvency";
 import {
   assessPortfolioGoalHealth,
   GOAL_HEALTH_CATEGORY,
@@ -67,14 +76,24 @@ import {
 import { reconcileAppWallet } from "@/lib/wallet-integrity";
 import { captureBalanceSnapshot } from "@/lib/balance-sheet";
 import { clearState, isSessionEntered, loadState, saveState, setSessionEntered } from "@/lib/storage";
+import {
+  applyGuaranteedPlanToUser,
+  buildGuaranteedPlan,
+} from "@/lib/guaranteed-plan";
+import {
+  buildMonthAdvanceDigest,
+  type MonthAdvanceDigest,
+} from "@/lib/month-advance-digest";
 import type {
   ActivityItem,
   AppState,
   Goal,
   GoalCategory,
+  IncomeStream,
   Recommendation,
 } from "@/lib/types";
 import { formatLongDate, formatMoney } from "@/lib/utils";
+import { monthlyFromStream } from "@/lib/income";
 
 interface AppContextValue {
   state: AppState;
@@ -98,10 +117,22 @@ interface AppContextValue {
     prioritize?: boolean;
     timeSensitive?: boolean;
   }) => string;
+  /** Manual recurring income (Cashflow tab) — outside tip accept */
+  addIncomeStream: (input: {
+    label: string;
+    amount: number;
+    cadence: Exclude<IncomeStream["cadence"], "one_time">;
+    landsInChecking?: boolean;
+    source?: string;
+    note?: string;
+  }) => void;
+  /** Maya: flexible tips vs guaranteed spend plan */
+  setGoalPlanMode: (mode: "flexible" | "guaranteed") => void;
   focusGoal: (goalId: string) => void;
   setDesiredDate: (goalId: string, wantByISO: string) => void;
   simulateQuietMonth: () => void;
-  simulateMonths: (count: number) => void;
+  /** Advance demo clock; returns a digest for the demo narration popup */
+  simulateMonths: (count: number) => MonthAdvanceDigest;
   simulatePriceOpportunity: (goalId: string) => void;
   /** Returns whether cash actually left the wallet */
   confirmPurchase: (goalId: string) => PurchaseResult;
@@ -111,6 +142,8 @@ interface AppContextValue {
   enterWithState: (next: AppState) => void;
   /** Back to login / persona picker */
   exitToLogin: () => void;
+  /** False while chasing solvency (income still below bills) */
+  canAddGoals: boolean;
   fundingPct: (goal: Goal) => number;
   remaining: (goal: Goal) => number;
   daysAway: (goal: Goal) => number;
@@ -121,6 +154,26 @@ const AppContext = createContext<AppContextValue | null>(null);
 function uid(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 }
+
+function markTipAccepted(
+  recommendations: Recommendation[],
+  recommendationId: string,
+  tipKey?: string
+): Recommendation[] {
+  return recommendations.map((r) => {
+    if (r.id === recommendationId) return { ...r, status: "accepted" as const };
+    // Same tip elsewhere (e.g. after goal retarget) — never leave a twin pending
+    if (
+      tipKey &&
+      r.status === "pending" &&
+      r.tipKey === tipKey
+    ) {
+      return { ...r, status: "superseded" as const };
+    }
+    return r;
+  });
+}
+
 
 function pushActivity(
   activity: ActivityItem[],
@@ -141,21 +194,33 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
-      setSessionEnteredState(isSessionEntered());
-      if (isSessionEntered()) {
-        const loaded = loadState();
-        if (!loaded.focusedGoalId) {
-          loaded.focusedGoalId =
-            loaded.goals.find((g) => !g.purchased)?.id ?? null;
+      try {
+        setSessionEnteredState(isSessionEntered());
+        if (isSessionEntered()) {
+          const loaded = loadState();
+          if (!loaded.focusedGoalId) {
+            loaded.focusedGoalId =
+              loaded.goals.find((g) => !g.purchased)?.id ?? null;
+          }
+          setState(
+            syncStateGoalHealth(
+              reconcileAppWallet(loaded),
+              () => uid("rec")
+            )
+          );
         }
-        setState(
-          syncStateGoalHealth(
-            reconcileAppWallet(loaded),
-            () => uid("rec")
-          )
-        );
+      } catch (err) {
+        console.error("Closer failed to hydrate saved state", err);
+        try {
+          clearState();
+          setSessionEnteredState(false);
+          setState(createInitialState());
+        } catch {
+          /* keep defaults */
+        }
+      } finally {
+        setHydrated(true);
       }
-      setHydrated(true);
     });
     return () => cancelAnimationFrame(frame);
   }, []);
@@ -255,11 +320,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
         demoToday: prev.demoToday,
       });
 
-      // When goal health is red, only income-bridge + income-growth + goal-health tips may apply
+      // When goal health is red, only bridge / earn / cut-waste / goal-health tips apply
       if (
         healthNow.locked &&
-        rec.kind !== "income_bridge" &&
-        rec.kind !== "income_growth" &&
+        !tipAllowedDuringDeficit(rec.kind) &&
         !isGoalHealthTip(rec)
       ) {
         return {
@@ -269,17 +333,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
             kind: "recommendation_rejected",
             title: "Blocked — fix cashflow / goals first",
             detail:
-              "Approve the aid bridge, an income tip, or a goal trade-off before other moves.",
+              "Approve the aid bridge, an income tip, a spend cut, or a goal trade-off first.",
             date: prev.demoToday,
           }),
         };
       }
 
-      // Block discretionary accepts while still in structural deficit
+      // Block tips that can't help during a structural deficit
       if (
         isRunningDeficit(prev.user, prev.goals, prev.demoToday) &&
-        rec.kind !== "income_bridge" &&
-        rec.kind !== "income_growth"
+        !tipAllowedDuringDeficit(rec.kind) &&
+        !isGoalHealthTip(rec)
       ) {
         return {
           ...prev,
@@ -288,7 +352,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
             kind: "recommendation_rejected",
             title: "Blocked — close the deficit first",
             detail:
-              "Accept the aid bridge (or earn more) before lifestyle tips.",
+              "Accept the aid bridge, earn more, or cut waste before other moves.",
             date: prev.demoToday,
           }),
         };
@@ -715,8 +779,54 @@ export function AppProvider({ children }: { children: ReactNode }) {
         return syncStateGoalHealth(marked, () => uid("rec"));
       }
 
+      // Habit / solvency tips: cut burn (keep cash in checking).
+      // Solvency goal funding is overwritten by income coverage — moving
+      // checking → that pot does nothing, and fails once the goal is purchased.
+      if (
+        (rec.kind === "spend_pattern" || rec.kind === "risk_avoidance") &&
+        tipAppliesAsHabitBurn(rec.goalId, prev.goals)
+      ) {
+        const prevBurn = prev.user.typicalDiscretionaryPerDay;
+        const user = applyTipHabitToUser(prev.user, rec);
+        const monthly =
+          rec.monthlyRecurringSavings && rec.monthlyRecurringSavings > 0
+            ? rec.monthlyRecurringSavings
+            : rec.savingsAmount;
+        const snapshot = captureBalanceSnapshot({
+          date: prev.demoToday,
+          monthsAdvanced: prev.monthsAdvanced ?? 0,
+          user,
+          goals: prev.goals,
+          risk: prev.risk,
+        });
+        return syncStateGoalHealth(
+          {
+            ...prev,
+            user,
+            recommendations: markTipAccepted(
+              prev.recommendations,
+              recommendationId,
+              rec.tipKey
+            ),
+            homeRecommendationFeedback: "accepted",
+            activeRecommendationId: recommendationId,
+            balanceHistory: [...(prev.balanceHistory ?? []), snapshot],
+            activity: pushActivity(prev.activity, {
+              kind: "recommendation_accepted",
+              title: "Habit locked in",
+              detail: `${rec.description} · burn ${formatMoney(prevBurn)}/day → ${formatMoney(user.typicalDiscretionaryPerDay)}/day`,
+              amount: monthly,
+              date: prev.demoToday,
+            }),
+          },
+          () => uid("rec")
+        );
+      }
+
       // Habit tips + surplus allocation: move checking → goal reserve (real cash only)
       const isSurplus = rec.kind === "surplus_allocation";
+      const isHabitSpend =
+        rec.kind === "spend_pattern" || rec.kind === "risk_avoidance";
       const capped = isSurplus
         ? Math.min(
             rec.savingsAmount,
@@ -730,6 +840,32 @@ export function AppProvider({ children }: { children: ReactNode }) {
           )
         : Math.min(rec.savingsAmount, prev.user.checkingBalance);
       if (capped < 1) {
+        // Still lock the habit even if checking can't fund the goal pot
+        if (isHabitSpend) {
+          const prevBurn = prev.user.typicalDiscretionaryPerDay;
+          const user = applyTipHabitToUser(prev.user, rec);
+          return syncStateGoalHealth(
+            {
+              ...prev,
+              user,
+              recommendations: markTipAccepted(
+                prev.recommendations,
+                recommendationId,
+                rec.tipKey
+              ),
+              homeRecommendationFeedback: "accepted",
+              activeRecommendationId: recommendationId,
+              activity: pushActivity(prev.activity, {
+                kind: "recommendation_accepted",
+                title: "Habit locked in",
+                detail: `${rec.description} · burn ${formatMoney(prevBurn)}/day → ${formatMoney(user.typicalDiscretionaryPerDay)}/day (goal pot skipped — thin checking)`,
+                amount: rec.savingsAmount,
+                date: prev.demoToday,
+              }),
+            },
+            () => uid("rec")
+          );
+        }
         return {
           ...prev,
           recommendations: prev.recommendations.map((r) =>
@@ -755,7 +891,47 @@ export function AppProvider({ children }: { children: ReactNode }) {
           ? `From free-to-spend → goal`
           : `Saved via: ${rec.description}`,
       });
-      if (!moved) return prev;
+      if (!moved) {
+        if (isHabitSpend) {
+          const prevBurn = prev.user.typicalDiscretionaryPerDay;
+          const user = applyTipHabitToUser(prev.user, rec);
+          return syncStateGoalHealth(
+            {
+              ...prev,
+              user,
+              recommendations: markTipAccepted(
+                prev.recommendations,
+                recommendationId,
+                rec.tipKey
+              ),
+              homeRecommendationFeedback: "accepted",
+              activeRecommendationId: recommendationId,
+              activity: pushActivity(prev.activity, {
+                kind: "recommendation_accepted",
+                title: "Habit locked in",
+                detail: `${rec.description} · burn ${formatMoney(prevBurn)}/day → ${formatMoney(user.typicalDiscretionaryPerDay)}/day`,
+                amount: rec.savingsAmount,
+                date: prev.demoToday,
+              }),
+            },
+            () => uid("rec")
+          );
+        }
+        return {
+          ...prev,
+          recommendations: prev.recommendations.map((r) =>
+            r.id === recommendationId ? { ...r, status: "rejected" as const } : r
+          ),
+          homeRecommendationFeedback: "rejected",
+          activity: pushActivity(prev.activity, {
+            kind: "recommendation_rejected",
+            title: "Couldn’t apply tip",
+            detail:
+              "No open goal pot to fund — add a lifestyle goal, or pick an earn tip.",
+            date: prev.demoToday,
+          }),
+        };
+      }
 
       const goal = moved.goals.find((g) => g.id === rec.goalId);
       let goals = moved.goals;
@@ -837,13 +1013,23 @@ export function AppProvider({ children }: { children: ReactNode }) {
         {
           ...prev,
           goals: refreshedGoals,
-          recommendations: prev.recommendations.map((r) =>
-            r.id === recommendationId ? { ...r, status: "accepted" as const } : r
+          recommendations: markTipAccepted(
+            prev.recommendations,
+            recommendationId,
+            rec.tipKey
           ),
           activity,
           focusedGoalId: rec.goalId,
           user: {
-            ...moved.user,
+            ...(isHabitSpend
+              ? applyTipHabitToUser(moved.user, rec)
+              : {
+                  ...moved.user,
+                  curbedPatternKeys: mergeCurbedPatterns(
+                    moved.user.curbedPatternKeys,
+                    rec.tipKey
+                  ),
+                }),
             goalReserveBalance: reconcileGoalReserve(
               moved.user.goalReserveBalance,
               refreshedGoals
@@ -922,6 +1108,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
                 title: "New goal blocked",
                 detail:
                   "Goal health is red — approve trade-offs on existing goals before adding another.",
+                date: prev.demoToday,
+              }),
+            };
+          }
+
+          if (!canCreateLifestyleGoals(prev.user, prev.goals)) {
+            return {
+              ...prev,
+              activity: pushActivity(prev.activity, {
+                kind: "recommendation_rejected",
+                title: "New goal blocked",
+                detail:
+                  "Get to solvency first — income has to cover bills before new wants.",
                 date: prev.demoToday,
               }),
             };
@@ -1261,11 +1460,150 @@ export function AppProvider({ children }: { children: ReactNode }) {
    * Each month: living spend + bills, paycheck, priority-weighted auto-save,
    * risk cushion rollover, balance-sheet snapshot.
    * Tips stay recommend-only (including good-job after quiet months).
+   * Returns a before→after digest for the demo narration popup.
    */
-  const simulateMonths = useCallback((count: number) => {
-    setState((prev) =>
-      syncStateGoalHealth(runSimulateMonths(prev, count), () => uid("rec"))
-    );
+  const simulateMonths = useCallback((count: number): MonthAdvanceDigest => {
+    let digest!: MonthAdvanceDigest;
+    setState((prev) => {
+      const next = syncStateGoalHealth(
+        runSimulateMonths(prev, count),
+        () => uid("rec")
+      );
+      digest = buildMonthAdvanceDigest(prev, next, count);
+      return next;
+    });
+    return digest;
+  }, []);
+
+  const addIncomeStream = useCallback(
+    (input: {
+      label: string;
+      amount: number;
+      cadence: Exclude<IncomeStream["cadence"], "one_time">;
+      landsInChecking?: boolean;
+      source?: string;
+      note?: string;
+    }) => {
+      const label = input.label.trim();
+      const amount = Math.round(input.amount);
+      if (!label || amount <= 0) return;
+
+      setState((prev) => {
+        const stream: IncomeStream = {
+          id: uid("inc"),
+          label,
+          amount,
+          cadence: input.cadence,
+          source: input.source?.trim() || "Manual add",
+          landsInChecking: input.landsInChecking ?? true,
+          note: input.note?.trim() || undefined,
+        };
+        let user = applyIncomeGrowth({ user: prev.user, stream });
+        if (stream.landsInChecking && stream.cadence === "biweekly") {
+          user = {
+            ...user,
+            nextPaycheckAmount: Math.max(
+              user.nextPaycheckAmount,
+              stream.amount
+            ),
+          };
+        }
+        const monthly = monthlyFromStream(stream);
+        const snapshot = captureBalanceSnapshot({
+          date: prev.demoToday,
+          monthsAdvanced: prev.monthsAdvanced ?? 0,
+          user,
+          goals: prev.goals,
+          risk: prev.risk,
+        });
+        return syncStateGoalHealth(
+          {
+            ...prev,
+            user,
+            recommendations: enforceIncomeGrowthPriority(
+              prev.recommendations,
+              user,
+              prev.goals,
+              () => uid("rec")
+            ),
+            balanceHistory: [...(prev.balanceHistory ?? []), snapshot],
+            activity: pushActivity(prev.activity, {
+              kind: "paycheck",
+              title: "Income stream added",
+              detail: `${stream.label} · ${formatMoney(stream.amount)} ${stream.cadence.replace("_", " ")} (≈ ${formatMoney(monthly)}/mo)`,
+              amount: monthly,
+              date: prev.demoToday,
+            }),
+          },
+          () => uid("rec")
+        );
+      });
+    },
+    []
+  );
+
+  const setGoalPlanMode = useCallback((mode: "flexible" | "guaranteed") => {
+    setState((prev) => {
+      if (mode === "guaranteed") {
+        const plan = buildGuaranteedPlan({
+          user: prev.user,
+          goals: prev.goals,
+          risk: prev.risk,
+          demoToday: prev.demoToday,
+        });
+        if (!plan.guaranteeable) {
+          return {
+            ...prev,
+            goalPlanMode: "flexible",
+            activity: pushActivity(prev.activity, {
+              kind: "recommendation_rejected",
+              title: "Guaranteed plan unavailable",
+              detail: plan.detail,
+              date: prev.demoToday,
+            }),
+          };
+        }
+        const user = applyGuaranteedPlanToUser(prev.user, plan);
+        return syncStateGoalHealth(
+          {
+            ...prev,
+            user,
+            goalPlanMode: "guaranteed",
+            burnBeforeGuaranteed:
+              prev.burnBeforeGuaranteed ?? prev.user.typicalDiscretionaryPerDay,
+            activity: pushActivity(prev.activity, {
+              kind: "recommendation_accepted",
+              title: "Guaranteed plan locked",
+              detail: plan.detail,
+              date: prev.demoToday,
+            }),
+          },
+          () => uid("rec")
+        );
+      }
+
+      // Back to flexible — restore prior burn if we have it
+      const restoredBurn =
+        prev.burnBeforeGuaranteed ?? prev.user.typicalDiscretionaryPerDay;
+      return syncStateGoalHealth(
+        {
+          ...prev,
+          goalPlanMode: "flexible",
+          user: {
+            ...prev.user,
+            typicalDiscretionaryPerDay: restoredBurn,
+          },
+          activity: pushActivity(prev.activity, {
+            kind: "recommendation_accepted",
+            title: "Flexible coaching on",
+            detail:
+              "Tips & trade-offs — you choose what to accept. Guaranteed burn unlocked.",
+            date: prev.demoToday,
+          }),
+        },
+        () => uid("rec")
+      );
+    });
   }, []);
 
   const value: AppContextValue = {
@@ -1280,6 +1618,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     acceptRecommendation,
     rejectRecommendation,
     createGoal,
+    addIncomeStream,
+    setGoalPlanMode,
     focusGoal,
     setDesiredDate,
     simulateQuietMonth,
@@ -1289,10 +1629,25 @@ export function AppProvider({ children }: { children: ReactNode }) {
     resetDemo,
     enterWithState,
     exitToLogin,
-    fundingPct: (goal) => fundingPercentage(goal.fundedAmount, goal.targetPrice),
-    remaining: (goal) => remainingAmount(goal.fundedAmount, goal.targetPrice),
+    canAddGoals: canCreateLifestyleGoals(state.user, state.goals),
+    fundingPct: (goal) =>
+      isSolvencyGoal(goal)
+        ? solvencyCoveragePct(state.user)
+        : fundingPercentage(goal.fundedAmount, goal.targetPrice),
+    remaining: (goal) =>
+      isSolvencyGoal(goal)
+        ? Math.max(
+            0,
+            Math.round(
+              ((100 - solvencyCoveragePct(state.user)) / 100) * goal.targetPrice
+            )
+          )
+        : remainingAmount(goal.fundedAmount, goal.targetPrice),
     daysAway: (goal) =>
-      goal.completed || goal.fundedAmount >= goal.targetPrice
+      goal.completed ||
+      goal.purchased ||
+      (isSolvencyGoal(goal) && solvencyCoveragePct(state.user) >= 100) ||
+      goal.fundedAmount >= goal.targetPrice
         ? 0
         : daysUntil(state.demoToday ?? DEMO_TODAY, goal.projectedPurchaseDate),
   };

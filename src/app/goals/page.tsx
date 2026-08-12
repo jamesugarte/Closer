@@ -8,6 +8,8 @@ import { DemoBanner } from "@/components/DemoBanner";
 import { GoalAdvisoryCard } from "@/components/GoalAdvisoryCard";
 import { GoalArt } from "@/components/GoalArt";
 import { GoalHealthCard } from "@/components/GoalHealthCard";
+import { GoalPlanChooser } from "@/components/GoalPlanChooser";
+import { GuaranteedPlanCard } from "@/components/GuaranteedPlanCard";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { useApp } from "@/context/AppContext";
@@ -17,6 +19,10 @@ import {
   installmentDueThisMonth,
   monthsUntilGoalEnd,
 } from "@/lib/goal-installments";
+import {
+  buildGuaranteedPlan,
+  shouldOfferGoalPlanChooser,
+} from "@/lib/guaranteed-plan";
 import type { Goal } from "@/lib/types";
 import { cn, formatLongDate, formatMoney } from "@/lib/utils";
 
@@ -177,13 +183,47 @@ export default function GoalsPage() {
     goalHealthTips,
     acceptRecommendation,
     rejectRecommendation,
+    canAddGoals,
+    setGoalPlanMode,
   } = useApp();
   const [openId, setOpenId] = useState<string | null>(null);
   const [hasToggled, setHasToggled] = useState(false);
 
   const completed = state.goals.filter((g) => g.purchased);
   const openGoalId = hasToggled ? openId : (activeGoals[0]?.id ?? null);
-  const locked = goalHealth.locked;
+  const solvencyLock = !canAddGoals;
+  const planMode = state.goalPlanMode ?? "unset";
+  const guaranteed = planMode === "guaranteed";
+
+  const guaranteedPlan = useMemo(
+    () =>
+      buildGuaranteedPlan({
+        user: state.user,
+        goals: state.goals,
+        risk: state.risk,
+        demoToday: state.demoToday,
+      }),
+    [state.user, state.goals, state.risk, state.demoToday]
+  );
+
+  const locked =
+    solvencyLock ||
+    (guaranteed
+      ? !guaranteedPlan.guaranteeable && goalHealth.locked
+      : goalHealth.locked);
+
+  const showChooser = shouldOfferGoalPlanChooser({
+    personaId: state.personaId,
+    goals: state.goals,
+    goalPlanMode: planMode,
+    solvencyLocked: solvencyLock,
+  });
+
+  const showPlanSwitch =
+    !solvencyLock &&
+    state.personaId !== "jordan" &&
+    planMode !== "unset" &&
+    activeGoals.filter((g) => !g.isSolvencyGoal).length >= 2;
 
   if (!hydrated) {
     return (
@@ -195,6 +235,14 @@ export default function GoalsPage() {
 
   return (
     <div className="space-y-4">
+      {showChooser && (
+        <GoalPlanChooser
+          plan={guaranteedPlan}
+          onChooseFlexible={() => setGoalPlanMode("flexible")}
+          onChooseGuaranteed={() => setGoalPlanMode("guaranteed")}
+        />
+      )}
+
       <header className="space-y-2">
         <DemoBanner />
         <div className="flex items-end justify-between gap-3 pt-1">
@@ -203,7 +251,11 @@ export default function GoalsPage() {
               Goals
             </h1>
             <p className="text-sm text-[var(--muted)]">
-              Stack too big? Approve trade-offs.
+              {solvencyLock
+                ? "Solvency first — then wants."
+                : guaranteed
+                  ? "Guaranteed plan on — follow the burn."
+                  : "Stack too big? Approve trade-offs."}
             </p>
           </div>
           {locked ? (
@@ -222,12 +274,81 @@ export default function GoalsPage() {
         </div>
       </header>
 
-      <GoalHealthCard
-        report={goalHealth}
-        tradeoffs={goalHealthTips}
-        onApprove={acceptRecommendation}
-        onReject={rejectRecommendation}
-      />
+      {showPlanSwitch && (
+        <div className="flex items-center justify-between gap-3 rounded-2xl border border-black/8 bg-white/80 px-3 py-2.5">
+          <div className="min-w-0">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-[var(--muted)]">
+              Coaching mode
+            </p>
+            <p className="text-sm font-semibold">
+              {guaranteed ? "Guaranteed plan" : "Flexible tips"}
+            </p>
+          </div>
+          <div className="flex shrink-0 rounded-full bg-black/[0.05] p-0.5">
+            <button
+              type="button"
+              onClick={() => setGoalPlanMode("flexible")}
+              className={cn(
+                "rounded-full px-3 py-1.5 text-xs font-semibold transition",
+                !guaranteed
+                  ? "bg-white text-foreground shadow-sm"
+                  : "text-[var(--muted)]"
+              )}
+            >
+              Flexible
+            </button>
+            <button
+              type="button"
+              onClick={() => setGoalPlanMode("guaranteed")}
+              disabled={!guaranteedPlan.guaranteeable && !guaranteed}
+              className={cn(
+                "rounded-full px-3 py-1.5 text-xs font-semibold transition",
+                guaranteed
+                  ? "bg-emerald-600 text-white shadow-sm"
+                  : "text-[var(--muted)]",
+                !guaranteedPlan.guaranteeable &&
+                  !guaranteed &&
+                  "opacity-40"
+              )}
+            >
+              Guaranteed
+            </button>
+          </div>
+        </div>
+      )}
+
+      {solvencyLock && (
+        <div className="relative overflow-hidden rounded-2xl border-2 border-amber-400/80 bg-amber-50 px-4 py-4">
+          <div
+            className="pointer-events-none absolute inset-0 opacity-40"
+            style={{
+              backgroundImage:
+                "repeating-linear-gradient(-45deg, #f59e0b 0, #f59e0b 12px, #111827 12px, #111827 24px)",
+            }}
+            aria-hidden
+          />
+          <div className="relative rounded-xl bg-amber-50/95 px-3 py-3">
+            <p className="font-display text-lg font-semibold text-amber-950">
+              Caution · solvency first
+            </p>
+            <p className="mt-1 text-sm leading-snug text-amber-950/80">
+              New wants are taped off until income covers bills. Accept earn +
+              cut tips until solvency hits 100%.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {guaranteed ? (
+        <GuaranteedPlanCard plan={guaranteedPlan} active />
+      ) : (
+        <GoalHealthCard
+          report={goalHealth}
+          tradeoffs={goalHealthTips}
+          onApprove={acceptRecommendation}
+          onReject={rejectRecommendation}
+        />
+      )}
 
       {/* Keep goals page focused; calendar lives on Home + Cashflow */}
 
@@ -289,7 +410,11 @@ export default function GoalsPage() {
             <Card key={g.id} className="opacity-70">
               <p className="font-display font-semibold">{g.name}</p>
               <p className="text-sm text-[var(--success)]">
-                {g.completed ? "Purchased · cleared" : "Paused · archived"}
+                {g.isSolvencyGoal
+                  ? "Books balanced · solvent"
+                  : g.completed
+                    ? "Purchased · cleared"
+                    : "Paused · archived"}
               </p>
             </Card>
           ))}
@@ -297,10 +422,27 @@ export default function GoalsPage() {
       )}
 
       {locked ? (
-        <Button variant="outline" size="full" disabled>
-          <Lock className="h-4 w-4" />
-          Approve trade-offs above to unlock new goals
-        </Button>
+        <div className="relative overflow-hidden rounded-2xl">
+          <div
+            className="pointer-events-none absolute inset-0 opacity-50"
+            style={{
+              backgroundImage:
+                "repeating-linear-gradient(-45deg, #f59e0b 0, #f59e0b 10px, #111827 10px, #111827 20px)",
+            }}
+            aria-hidden
+          />
+          <Button
+            variant="outline"
+            size="full"
+            disabled
+            className="relative border-amber-500/50 bg-white/90"
+          >
+            <Lock className="h-4 w-4" />
+            {solvencyLock
+              ? "Caution tape · reach solvency first"
+              : "Approve trade-offs above to unlock new goals"}
+          </Button>
+        </div>
       ) : (
         <Link href="/goals/new" className="block">
           <Button variant="outline" size="full">

@@ -41,6 +41,16 @@ import {
   enforceGoalHealthPriority,
 } from "./goal-health";
 import { enforceIncomeGrowthPriority } from "./income-growth";
+import {
+  describeLifestyleCurbs,
+  forceApplyPendingHabitTips,
+  lifestyleCurbMultiplier,
+  planLifestyleSpend,
+} from "./habit-curb";
+import {
+  applyGuaranteedPlanToUser,
+  buildGuaranteedPlan,
+} from "./guaranteed-plan";
 import type {
   ActivityItem,
   AppState,
@@ -104,6 +114,37 @@ export function runSimulateMonths(prev: AppState, count: number): AppState {
     const monthsBefore = monthsAdvanced;
     demoToday = addMonths(demoToday, 1);
     monthsAdvanced += 1;
+
+    // Demo rule: pending habit tips lock in when time advances —
+    // Maya can't ignore Closer and keep DoorDashing.
+    const forced = forceApplyPendingHabitTips({
+      user,
+      recommendations,
+      demoToday,
+    });
+    if (forced.applied.length > 0) {
+      user = forced.user;
+      recommendations = forced.recommendations;
+      activity = pushActivity(activity, {
+        kind: "recommendation_accepted",
+        title: "Habits auto-locked this month",
+        detail: forced.detail,
+        date: demoToday,
+      });
+    }
+
+    // Guaranteed plan: re-assert burn cap every month so lifestyle can't drift
+    if (prev.goalPlanMode === "guaranteed") {
+      const plan = buildGuaranteedPlan({
+        user,
+        goals,
+        risk,
+        demoToday,
+      });
+      if (plan.guaranteeable) {
+        user = applyGuaranteedPlanToUser(user, plan);
+      }
+    }
 
     const academicYear = collegeYearFromMonthsAdvanced(monthsAdvanced - 1);
     let phase = collegePhase(academicYear);
@@ -508,17 +549,16 @@ export function runSimulateMonths(prev: AppState, count: number): AppState {
     }
 
     // 5. Discretionary living spend — students buy things every month
-    // ~22 spend-days of typical daily burn, but never wipe the checking
-    // safety buffer (students still need next month's bill float).
-    // When cashflow is thin, lifestyle can't run at "flush" rates — otherwise
-    // break-even after the bridge forever looks like crisis on the calendar.
+    // Accepted habit tips curb categories (no more delivery if she accepted skip delivery).
+    // ~22 spend-days of typical daily burn, scaled by curbs, never wipe bill float.
     const flowNow = monthlyCashflow(
       user.incomeStreams ?? [],
       user.upcomingObligations
     );
+    const curbMult = lifestyleCurbMultiplier(user.curbedPatternKeys ?? []);
     let lifestyleTarget = Math.max(
       40,
-      Math.round(user.typicalDiscretionaryPerDay * 22)
+      Math.round(user.typicalDiscretionaryPerDay * 22 * curbMult)
     );
     if (flowNow.cashflow < 500) {
       const cap = Math.max(
@@ -528,10 +568,16 @@ export function runSimulateMonths(prev: AppState, count: number): AppState {
       lifestyleTarget = Math.min(lifestyleTarget, cap);
     }
     const billFloat = Math.max(120, Math.round(user.upcomingObligations * 0.15));
-    const livingSpend = Math.min(
+    const livingBudget = Math.min(
       lifestyleTarget,
       Math.max(0, user.checkingBalance - billFloat)
     );
+    const slices = planLifestyleSpend(
+      livingBudget,
+      user.curbedPatternKeys ?? [],
+      user.lifestylePatternKeys
+    );
+    const livingSpend = slices.reduce((s, x) => s + x.amount, 0);
     if (livingSpend > 0) {
       user = {
         ...user,
@@ -540,24 +586,38 @@ export function runSimulateMonths(prev: AppState, count: number): AppState {
       activity = pushActivity(activity, {
         kind: "living_spend",
         title: "Discretionary spending",
-        detail: `Food, rides, coffee, social — ${formatMoney(livingSpend)} after bills, risk, and goal payments (~$${user.typicalDiscretionaryPerDay}/day · kept ${formatMoney(billFloat)} bill float)`,
+        detail: `${formatMoney(livingSpend)} across ${slices.length} categories · ~$${user.typicalDiscretionaryPerDay}/day · ${describeLifestyleCurbs(user.curbedPatternKeys)} · kept ${formatMoney(billFloat)} bill float`,
         amount: -livingSpend,
         date: demoToday,
       });
-      pushTx({
-        date: demoToday,
-        merchant: "Everyday discretionary",
-        category: "food",
-        amount: -livingSpend,
-        source: "Student Checking",
-        unforeseen: false,
-        note: "Monthly lifestyle after obligations & goal installments",
-      });
+      for (const slice of slices) {
+        pushTx({
+          date: demoToday,
+          merchant: slice.merchant,
+          category: slice.category,
+          amount: -slice.amount,
+          source: "Student Checking",
+          unforeseen: false,
+          patternKey: slice.patternKey,
+          note: "Monthly lifestyle after obligations & goal installments",
+        });
+      }
     } else if (user.checkingBalance > 0 && user.checkingBalance <= billFloat) {
       activity = pushActivity(activity, {
         kind: "living_spend",
         title: "Lifestyle paused · protecting bill float",
         detail: `Closer held spending so ${formatMoney(user.checkingBalance)} stays for next month’s protected bills.`,
+        date: demoToday,
+      });
+    } else if (
+      livingBudget > 0 &&
+      slices.length === 0 &&
+      (user.curbedPatternKeys?.length ?? 0) > 0
+    ) {
+      activity = pushActivity(activity, {
+        kind: "living_spend",
+        title: "Lifestyle curbed by Closer tips",
+        detail: `Accepted habits held — ${describeLifestyleCurbs(user.curbedPatternKeys)}. Checking kept the ${formatMoney(livingBudget)} she would have burned.`,
         date: demoToday,
       });
     }

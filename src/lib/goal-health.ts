@@ -18,6 +18,8 @@ import {
 import { isRunningDeficit } from "./deficit";
 import { monthlyCashflow, recurringLiquidDeposit } from "./income";
 import { enforceIncomeGrowthPriority } from "./income-growth";
+import { syncSolvencyGoal } from "./solvency";
+import { refreshSurplusAllocationTips } from "./surplus";
 import { reconcileAppWallet, timePhraseForDollars } from "./wallet-integrity";
 import { addMonths, formatLongDate, formatMoney } from "./utils";
 import type {
@@ -219,7 +221,7 @@ export function assessPortfolioGoalHealth(input: {
   demoToday: string;
 }): GoalHealthReport {
   const active = input.goals
-    .filter((g) => !g.purchased)
+    .filter((g) => !g.purchased && !g.isSolvencyGoal)
     .sort((a, b) => a.priority - b.priority);
   const streams = input.user.incomeStreams ?? [];
   const flow = monthlyCashflow(streams, input.user.upcomingObligations);
@@ -461,33 +463,6 @@ function buildTradeoffMoves(input: {
     }
   }
 
-  // 3) Drop expensive stretch goals when red OR yellow with a large gap
-  const dropCandidates = [...input.lines]
-    .filter(
-      (l) =>
-        !l.okPossible ||
-        l.installmentDue >= 150 ||
-        (input.level === "yellow" && input.monthlyGap >= 400)
-    )
-    .sort((a, b) => b.installmentDue - a.installmentDue || b.priority - a.priority);
-
-  if (
-    dropCandidates.length > 0 &&
-    (input.level === "red" || input.monthlyGap >= 400)
-  ) {
-    for (const dropCandidate of dropCandidates.slice(0, 2)) {
-      moves.push({
-        id: `move-drop-${dropCandidate.goalId}`,
-        tipKey: `goal-health-drop-${dropCandidate.goalId}`,
-        title: `Pause ${dropCandidate.name} for now`,
-        description: `Frees ${formatMoney(dropCandidate.installmentDue)}/mo · ${formatMoney(dropCandidate.remaining)} off the stack.`,
-        goalId: dropCandidate.goalId,
-        cancelRemaining: true,
-        monthlyRelief: dropCandidate.installmentDue,
-      });
-    }
-  }
-
   // Dedupe by tipKey, prefer highest relief
   const byKey = new Map<string, GoalTradeoffMove>();
   for (const m of moves) {
@@ -495,14 +470,7 @@ function buildTradeoffMoves(input: {
     if (!prev || m.monthlyRelief > prev.monthlyRelief) byKey.set(m.tipKey, m);
   }
   return [...byKey.values()]
-    .sort((a, b) => {
-      // Huge monthly holes → pause first (time + scope, not austerity theater)
-      if (input.monthlyGap >= 800) {
-        if (a.cancelRemaining && !b.cancelRemaining) return -1;
-        if (b.cancelRemaining && !a.cancelRemaining) return 1;
-      }
-      return b.monthlyRelief - a.monthlyRelief;
-    })
+    .sort((a, b) => b.monthlyRelief - a.monthlyRelief)
     .slice(0, 5);
 }
 
@@ -627,46 +595,83 @@ export function syncStateGoalHealth(
   prev: AppState,
   makeId: () => string
 ): AppState {
-  const reconciled = reconcileAppWallet(prev);
+  const reconciled = reconcileAppWallet({
+    ...prev,
+    goals: syncSolvencyGoal(prev.goals, prev.user),
+  });
+  // Prefer user from reconcile but re-sync solvency against live income
+  const goals = syncSolvencyGoal(reconciled.goals, reconciled.user);
+  const withGoals = { ...reconciled, goals };
   const deficit = isRunningDeficit(
-    reconciled.user,
-    reconciled.goals,
-    reconciled.demoToday
+    withGoals.user,
+    withGoals.goals,
+    withGoals.demoToday
   );
   const report = assessPortfolioGoalHealth({
-    user: reconciled.user,
-    goals: reconciled.goals,
-    risk: reconciled.risk,
-    demoToday: reconciled.demoToday,
+    user: withGoals.user,
+    goals: withGoals.goals,
+    risk: withGoals.risk,
+    demoToday: withGoals.demoToday,
   });
-  // While income < bills, goal-health tips stay off — loan/aid first
+  // While income < bills, goal-health tips stay off — earn / cuts first
   const effectiveReport =
     deficit && report.locked
       ? { ...report, locked: false, level: "yellow" as const }
       : report;
 
-  const recommendations = enforceIncomeGrowthPriority(
-    enforceGoalHealthPriority(
-      reconciled.recommendations,
-      effectiveReport,
-      makeId,
-      { deferForDeficit: deficit }
+  const recommendations = refreshSurplusAllocationTips({
+    recommendations: enforceIncomeGrowthPriority(
+      enforceGoalHealthPriority(
+        withGoals.recommendations,
+        effectiveReport,
+        makeId,
+        { deferForDeficit: deficit }
+      ),
+      withGoals.user,
+      withGoals.goals,
+      makeId
     ),
-    reconciled.user,
-    reconciled.goals,
-    makeId
-  );
+    user: withGoals.user,
+    risk: withGoals.risk,
+    goals: withGoals.goals,
+    demoToday: withGoals.demoToday,
+    makeId,
+  });
 
-  const bridge = recommendations.find(
+  // After solvency completes, retarget cut tips onto the next open lifestyle
+  // goal (or runway) so Accept still has somewhere honest to land.
+  const nextLifestyle = [...withGoals.goals]
+    .filter((g) => !g.purchased && !g.isSolvencyGoal)
+    .sort((a, b) => a.priority - b.priority)[0];
+  const retargeted = recommendations.map((r) => {
+    if (r.status !== "pending") return r;
+    if (r.kind !== "spend_pattern" && r.kind !== "risk_avoidance") return r;
+    const g = withGoals.goals.find((x) => x.id === r.goalId);
+    if (!g?.isSolvencyGoal || !g.purchased) return r;
+    if (nextLifestyle) {
+      return {
+        ...r,
+        goalId: nextLifestyle.id,
+        title: r.title.replace(/toward solvency/i, nextLifestyle.name),
+      };
+    }
+    return {
+      ...r,
+      goalId: "__runway__",
+      title: r.title.replace(/toward solvency/i, "of runway"),
+    };
+  });
+
+  const bridge = retargeted.find(
     (r) => r.status === "pending" && r.kind === "income_bridge"
   );
-  const growth = recommendations.find(
+  const growth = retargeted.find(
     (r) => r.status === "pending" && r.kind === "income_growth"
   );
-  const health = recommendations.find(
+  const health = retargeted.find(
     (r) => r.status === "pending" && r.category === GOAL_HEALTH_CATEGORY
   );
-  let activeRecommendationId = reconciled.activeRecommendationId;
+  let activeRecommendationId = withGoals.activeRecommendationId;
   if (bridge) {
     activeRecommendationId = bridge.id;
   } else if (growth) {
@@ -674,18 +679,18 @@ export function syncStateGoalHealth(
   } else if (!deficit && effectiveReport.level !== "green" && health) {
     activeRecommendationId = health.id;
   } else {
-    const still = recommendations.find(
+    const still = retargeted.find(
       (r) => r.id === activeRecommendationId && r.status === "pending"
     );
     if (!still) {
       activeRecommendationId =
-        recommendations.find((r) => r.status === "pending")?.id ?? null;
+        retargeted.find((r) => r.status === "pending")?.id ?? null;
     }
   }
 
   return {
-    ...reconciled,
-    recommendations,
+    ...withGoals,
+    recommendations: retargeted,
     activeRecommendationId,
   };
 }

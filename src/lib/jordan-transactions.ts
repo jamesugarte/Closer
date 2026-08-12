@@ -1,8 +1,9 @@
 import type { Transaction } from "./types";
 
 /**
- * Jordan — freshman who’s burning cash mid-semester.
- * Heavy delivery, rideshare, nightlife, BNPL — thin cushion, loan refund mostly gone.
+ * Jordan — freshman burning cash mid-semester.
+ * Delivery, rideshare, nightlife, BNPL, pricey gym, Whole Foods,
+ * stacked subscriptions — thin cushion, loan refund mostly gone.
  */
 export const jordanTransactions: Transaction[] = [
   {
@@ -10,7 +11,7 @@ export const jordanTransactions: Transaction[] = [
     date: "2026-08-15",
     merchant: "Campus Rec · payroll",
     category: "income",
-    amount: 260,
+    amount: 160,
     source: "Student Checking",
     unforeseen: false,
     note: "Short biweekly — missed two shifts",
@@ -20,7 +21,7 @@ export const jordanTransactions: Transaction[] = [
     date: "2026-08-01",
     merchant: "Campus Rec · payroll",
     category: "income",
-    amount: 280,
+    amount: 160,
     source: "Student Checking",
     unforeseen: false,
   },
@@ -29,7 +30,7 @@ export const jordanTransactions: Transaction[] = [
     date: "2026-08-05",
     merchant: "Mom · Venmo",
     category: "income",
-    amount: 150,
+    amount: 75,
     source: "Venmo",
     unforeseen: false,
     note: "Parents cut the stipend after seeing weekend spends",
@@ -67,7 +68,8 @@ export const jordanTransactions: Transaction[] = [
     note: "Walk-in after intramural sprain",
     patternKey: "health_shock",
   },
-  // Delivery burn
+
+  // ——— Delivery burn ———
   {
     id: "j-dd-1",
     date: "2026-08-22",
@@ -119,7 +121,169 @@ export const jordanTransactions: Transaction[] = [
     unforeseen: false,
     patternKey: "delivery",
   },
-  // Rideshare
+  {
+    id: "j-dd-6",
+    date: "2026-08-13",
+    merchant: "DoorDash · Thai",
+    category: "food",
+    amount: -29,
+    source: "Apple Cash",
+    unforeseen: false,
+    patternKey: "delivery",
+  },
+  {
+    id: "j-dd-7",
+    date: "2026-08-10",
+    merchant: "Uber Eats · pizza",
+    category: "food",
+    amount: -27,
+    source: "Venmo",
+    unforeseen: false,
+    patternKey: "delivery",
+  },
+
+  // ——— Whole Foods / premium grocery (she has a meal plan) ———
+  {
+    id: "j-wf-1",
+    date: "2026-08-21",
+    merchant: "Whole Foods Market",
+    category: "food",
+    amount: -64,
+    source: "Student Checking",
+    unforeseen: false,
+    patternKey: "premium_grocery",
+    note: "Fancy snacks + oat milk — meal plan unused",
+  },
+  {
+    id: "j-wf-2",
+    date: "2026-08-17",
+    merchant: "Whole Foods Market",
+    category: "food",
+    amount: -48,
+    source: "Student Checking",
+    unforeseen: false,
+    patternKey: "premium_grocery",
+  },
+  {
+    id: "j-wf-3",
+    date: "2026-08-11",
+    merchant: "Whole Foods Market",
+    category: "food",
+    amount: -72,
+    source: "Apple Cash",
+    unforeseen: false,
+    patternKey: "premium_grocery",
+    note: "Prepared foods counter — already pays for dining hall",
+  },
+  {
+    id: "j-wf-4",
+    date: "2026-08-04",
+    merchant: "Whole Foods Market",
+    category: "food",
+    amount: -39,
+    source: "Student Checking",
+    unforeseen: false,
+    patternKey: "premium_grocery",
+  },
+
+  // ——— Pricey off-campus gym (campus Rec is free/cheap with ID) ———
+  {
+    id: "j-gym-1",
+    date: "2026-08-01",
+    merchant: "Equinox · student membership",
+    category: "health",
+    amount: -89,
+    source: "Student Checking",
+    unforeseen: false,
+    patternKey: "gym",
+    note: "Monthly — campus Rec Center is included in fees",
+  },
+  {
+    id: "j-gym-2",
+    date: "2026-07-01",
+    merchant: "Equinox · student membership",
+    category: "health",
+    amount: -89,
+    source: "Student Checking",
+    unforeseen: false,
+    patternKey: "gym",
+  },
+
+  // ——— Subscription stack ———
+  {
+    id: "j-sub-netflix",
+    date: "2026-08-08",
+    merchant: "Netflix",
+    category: "subscriptions",
+    amount: -15.49,
+    source: "Apple Cash",
+    unforeseen: false,
+    patternKey: "subscriptions",
+  },
+  {
+    id: "j-sub-spotify",
+    date: "2026-08-12",
+    merchant: "Spotify Premium",
+    category: "subscriptions",
+    amount: -11.99,
+    source: "Apple Cash",
+    unforeseen: false,
+    patternKey: "subscriptions",
+  },
+  {
+    id: "j-sub-disney",
+    date: "2026-08-03",
+    merchant: "Disney+",
+    category: "subscriptions",
+    amount: -13.99,
+    source: "Apple Cash",
+    unforeseen: false,
+    patternKey: "subscriptions",
+    note: "Barely opened this month",
+  },
+  {
+    id: "j-sub-hulu",
+    date: "2026-08-05",
+    merchant: "Hulu",
+    category: "subscriptions",
+    amount: -17.99,
+    source: "Student Checking",
+    unforeseen: false,
+    patternKey: "subscriptions",
+  },
+  {
+    id: "j-sub-amazon",
+    date: "2026-08-14",
+    merchant: "Amazon Prime",
+    category: "subscriptions",
+    amount: -14.99,
+    source: "Student Checking",
+    unforeseen: false,
+    patternKey: "subscriptions",
+  },
+  {
+    id: "j-sub-gaming",
+    date: "2026-08-01",
+    merchant: "Xbox Game Pass + Discord Nitro",
+    category: "subscriptions",
+    amount: -26.98,
+    source: "Apple Cash",
+    unforeseen: false,
+    patternKey: "subscriptions",
+  },
+  {
+    id: "j-sub-canva",
+    date: "2026-08-09",
+    merchant: "Canva Pro",
+    category: "subscriptions",
+    amount: -14.99,
+    source: "Apple Cash",
+    unforeseen: false,
+    patternKey: "subscriptions",
+    note: "Trial ended — unused since orientation poster",
+  },
+
+  // ——— Rideshare ———
   {
     id: "j-uber-1",
     date: "2026-08-22",
@@ -161,7 +325,18 @@ export const jordanTransactions: Transaction[] = [
     patternKey: "rideshare",
     note: "Covered a friend’s ride — never paid back",
   },
-  // Nightlife / social
+  {
+    id: "j-uber-5",
+    date: "2026-08-09",
+    merchant: "Uber · Target run",
+    category: "transport",
+    amount: -16,
+    source: "Apple Cash",
+    unforeseen: false,
+    patternKey: "rideshare",
+  },
+
+  // ——— Nightlife / social ———
   {
     id: "j-bar-1",
     date: "2026-08-21",
@@ -193,7 +368,8 @@ export const jordanTransactions: Transaction[] = [
     patternKey: "nightlife",
     note: "FOMO buy — used loan refund leftovers",
   },
-  // Gaming / microtransactions
+
+  // ——— Gaming microtransactions ———
   {
     id: "j-game-1",
     date: "2026-08-19",
@@ -214,7 +390,8 @@ export const jordanTransactions: Transaction[] = [
     unforeseen: false,
     patternKey: "gaming",
   },
-  // BNPL / shopping
+
+  // ——— BNPL ———
   {
     id: "j-bnpl-1",
     date: "2026-08-08",
@@ -236,16 +413,8 @@ export const jordanTransactions: Transaction[] = [
     unforeseen: false,
     patternKey: "bnpl",
   },
-  {
-    id: "j-sub-1",
-    date: "2026-08-01",
-    merchant: "Discord Nitro + Xbox Game Pass",
-    category: "subscriptions",
-    amount: -26.98,
-    source: "Apple Cash",
-    unforeseen: false,
-    patternKey: "subscriptions",
-  },
+
+  // ——— Coffee stack ———
   {
     id: "j-coffee-1",
     date: "2026-08-22",
@@ -273,6 +442,26 @@ export const jordanTransactions: Transaction[] = [
     category: "coffee",
     amount: -8.4,
     source: "Apple Cash",
+    unforeseen: false,
+    patternKey: "coffee",
+  },
+  {
+    id: "j-coffee-4",
+    date: "2026-08-19",
+    merchant: "Starbucks",
+    category: "coffee",
+    amount: -7.85,
+    source: "Apple Cash",
+    unforeseen: false,
+    patternKey: "coffee",
+  },
+  {
+    id: "j-coffee-5",
+    date: "2026-08-18",
+    merchant: "Campus Grounds",
+    category: "coffee",
+    amount: -6.5,
+    source: "Campus Card",
     unforeseen: false,
     patternKey: "coffee",
   },

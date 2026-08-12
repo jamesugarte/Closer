@@ -98,56 +98,52 @@ const CATEGORY_EXTRAS: Record<
 
 /**
  * Drop tips that would illogically repeat:
- * - never duplicate a pending tipKey for this goal
- * - never re-offer a non-repeatable tip after accept/reject/superseded
+ * - never duplicate a pending tipKey (any goal)
+ * - never re-offer a tipKey after accept (cancel Equinox once — forever)
+ * - rejected tips can return (demo: skipping ≠ deciding against Closer forever)
+ * - superseded one-shots stay dead
  */
 export function filterUnconsumedTips(
   candidates: Recommendation[],
   history: Recommendation[],
-  goalId: string
+  _goalId: string
 ): Recommendation[] {
-  const forGoal = history.filter((r) => r.goalId === goalId);
-
   const pendingKeys = new Set(
-    forGoal
+    history
       .filter((r) => r.status === "pending" && r.tipKey)
       .map((r) => r.tipKey as string)
   );
 
-  const consumedOneShots = new Set(
-    forGoal
+  // Accepted tips never return — even if goalId changed (solvency → runway)
+  const acceptedKeys = new Set(
+    history
+      .filter((r) => r.tipKey && r.status === "accepted")
+      .map((r) => r.tipKey as string)
+  );
+
+  const supersededOneShots = new Set(
+    history
       .filter(
         (r) =>
           r.tipKey &&
           r.repeatable === false &&
-          (r.status === "accepted" ||
-            r.status === "rejected" ||
-            r.status === "superseded")
+          r.status === "superseded"
       )
       .map((r) => r.tipKey as string)
   );
 
-  // Also treat missing tipKey but matching description as consumed one-shots
-  const consumedDescriptions = new Set(
-    forGoal
-      .filter(
-        (r) =>
-          r.repeatable === false &&
-          (r.status === "accepted" ||
-            r.status === "rejected" ||
-            r.status === "superseded")
-      )
+  const acceptedDescriptions = new Set(
+    history
+      .filter((r) => r.status === "accepted")
       .map((r) => r.description.trim().toLowerCase())
   );
 
   return candidates.filter((c) => {
     const key = c.tipKey;
     if (key && pendingKeys.has(key)) return false;
-    if (key && c.repeatable === false && consumedOneShots.has(key)) return false;
-    if (
-      c.repeatable === false &&
-      consumedDescriptions.has(c.description.trim().toLowerCase())
-    ) {
+    if (key && acceptedKeys.has(key)) return false;
+    if (key && supersededOneShots.has(key)) return false;
+    if (acceptedDescriptions.has(c.description.trim().toLowerCase())) {
       return false;
     }
     return true;
@@ -217,7 +213,8 @@ export function buildStarterRecommendations(
     transactions,
     dailyContributionRate,
     goal.id,
-    goal.name
+    goal.name,
+    context?.user.curbedPatternKeys ?? []
   ).map((r) => ({
     ...r,
     id: makeId(),

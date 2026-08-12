@@ -21,7 +21,7 @@ import { riskReserveAvailable } from "@/lib/risk";
 import type { AppState } from "@/lib/types";
 import { cn, formatMoney } from "@/lib/utils";
 
-type HealthMood = {
+export type HealthMood = {
   id: string;
   Icon: typeof Flame;
   title: string;
@@ -37,8 +37,8 @@ function moodFor(passCount: number, freedom: number, free: number): HealthMood {
     return {
       id: "on-fire",
       Icon: Flame,
-      title: "On a roll",
-      blurb: "Bills, cushion, and breathing room are all humming.",
+      title: "Solid",
+      blurb: "Bills covered, cushion intact, room to breathe.",
       badge: "bg-gradient-to-br from-amber-300 via-orange-400 to-rose-400",
       ring: "ring-amber-300/60",
       glow: "shadow-[0_12px_28px_-10px_rgba(251,146,60,0.55)]",
@@ -73,8 +73,8 @@ function moodFor(passCount: number, freedom: number, free: number): HealthMood {
     return {
       id: "wobbly",
       Icon: Leaf,
-      title: "Needs a water",
-      blurb: "One solid check left standing — rebuild cushion before new goals.",
+      title: "Thin ice",
+      blurb: "Only one check left standing — rebuild cushion before new goals.",
       badge: "bg-gradient-to-br from-lime-300 to-amber-400",
       ring: "ring-lime-300/50",
       glow: "shadow-[0_12px_28px_-12px_rgba(163,230,53,0.4)]",
@@ -93,10 +93,15 @@ function moodFor(passCount: number, freedom: number, free: number): HealthMood {
   };
 }
 
-/**
- * Compact health checks for Home dashboard — not the full analytics charts.
- */
-export function HealthChecksCard({ state }: { state: AppState }) {
+export type HealthCheckRow = {
+  ok: boolean;
+  label: string;
+  detail: string;
+  icon: typeof AlertTriangle;
+};
+
+/** Shared monthly check-in summary — Home card + persona pick. */
+export function summarizeFinancialHealth(state: AppState) {
   const riskEarmark = Math.min(
     riskReserveAvailable(state.risk),
     Math.max(0, state.user.riskReserveBalance)
@@ -133,8 +138,6 @@ export function HealthChecksCard({ state }: { state: AppState }) {
   const primaryRemaining = primary
     ? Math.max(0, primary.targetPrice - primary.fundedAmount)
     : 0;
-  // Pass when surplus isn't sitting idle against an underfunded goal —
-  // either no gap, or free cash can't cover it yet (Jordan), or reserve is full.
   const surplusAligned =
     !primary ||
     primaryRemaining <= 0 ||
@@ -146,7 +149,7 @@ export function HealthChecksCard({ state }: { state: AppState }) {
         r.status === "accepted"
     );
 
-  const checks = [
+  const checks: HealthCheckRow[] = [
     {
       ok: cashflowOk,
       label: "Monthly cashflow",
@@ -196,6 +199,24 @@ export function HealthChecksCard({ state }: { state: AppState }) {
 
   const passCount = checks.filter((c) => c.ok).length;
   const mood = moodFor(passCount, freedom, breakdown.free);
+
+  return {
+    freedom,
+    passCount,
+    checks,
+    mood,
+    goalsActive,
+    liquidMonthly: flow.liquidMonthly,
+    netObligations: obligationsNet,
+  };
+}
+
+/**
+ * Compact health checks for Home dashboard — not the full analytics charts.
+ */
+export function HealthChecksCard({ state }: { state: AppState }) {
+  const { freedom, passCount, checks, mood, goalsActive } =
+    summarizeFinancialHealth(state);
   const MoodIcon = mood.Icon;
 
   return (
@@ -257,7 +278,7 @@ export function HealthChecksCard({ state }: { state: AppState }) {
                     : "bg-rose-500"
               )}
             />
-            {passCount}/{checks.length} checks clear
+            {passCount}/{checks.length} checks clear · {freedom}/100
           </p>
         </div>
       </div>

@@ -26,7 +26,7 @@ const CATEGORIES: GoalCategory[] = [
 
 export default function NewGoalPage() {
   const router = useRouter();
-  const { createGoal, state, goalHealth, hydrated } = useApp();
+  const { createGoal, state, goalHealth, hydrated, canAddGoals } = useApp();
   const [name, setName] = useState("");
   const [price, setPrice] = useState("");
   const [targetDate, setTargetDate] = useState("");
@@ -35,10 +35,10 @@ export default function NewGoalPage() {
   const [timeSensitive, setTimeSensitive] = useState(false);
 
   useEffect(() => {
-    if (hydrated && goalHealth.locked) {
+    if (hydrated && (goalHealth.locked || !canAddGoals)) {
       router.replace("/goals");
     }
-  }, [hydrated, goalHealth.locked, router]);
+  }, [hydrated, goalHealth.locked, canAddGoals, router]);
 
   const priceNum = Number(price) || 0;
   const previewSurplus =
@@ -91,7 +91,7 @@ export default function NewGoalPage() {
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!name.trim() || priceNum <= 0 || goalHealth.locked) return;
+    if (!name.trim() || priceNum <= 0 || goalHealth.locked || !canAddGoals) return;
     const id = createGoal({
       name: name.trim(),
       targetPrice: priceNum,
@@ -103,18 +103,19 @@ export default function NewGoalPage() {
     router.push(id ? "/goals" : "/goals");
   }
 
-  if (hydrated && goalHealth.locked) {
+  if (hydrated && (goalHealth.locked || !canAddGoals)) {
     return (
       <div className="space-y-4">
         <DemoBanner />
         <Card className="space-y-3">
-          <div className="flex items-center gap-2 text-rose-700">
+          <div className="flex items-center gap-2 text-amber-800">
             <Lock className="h-5 w-5" />
             <p className="font-display text-lg font-semibold">New goals locked</p>
           </div>
           <p className="text-sm text-[var(--muted)]">
-            Goal health is red. Approve trade-offs on your existing goals before
-            adding another.
+            {!canAddGoals
+              ? "Reach financial solvency first — income has to cover bills."
+              : "Goal health is red. Approve trade-offs on your existing goals before adding another."}
           </p>
           <Button size="full" onClick={() => router.push("/goals")}>
             Back to goals

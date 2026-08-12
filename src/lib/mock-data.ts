@@ -29,7 +29,7 @@ export { AIRPODS_GOAL_ID, REC_SHUTTLE_ID, REC_PICKUP_ID, REC_COFFEE_ID, REC_GOOD
  */
 export const DEMO_TODAY = "2026-08-23";
 
-export const STORAGE_KEY = "closer-demo-state-v33";
+export const STORAGE_KEY = "closer-demo-state-v39";
 export const SESSION_ENTERED_KEY = "closer-session-entered-v1";
 
 const FROSH = collegePhase(1);

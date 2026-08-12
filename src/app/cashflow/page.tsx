@@ -1,5 +1,6 @@
 "use client";
 
+import { AddIncomeStreamCard } from "@/components/AddIncomeStreamCard";
 import { DemoBanner } from "@/components/DemoBanner";
 import { HealthTimeCalendar } from "@/components/HealthTimeCalendar";
 import { SafeSpendCard } from "@/components/SafeSpendCard";
@@ -42,6 +43,8 @@ export default function CashflowPage() {
         incomeStreams={state.user.incomeStreams ?? []}
         typicalDiscretionaryPerDay={state.user.typicalDiscretionaryPerDay}
       />
+
+      <AddIncomeStreamCard />
 
       <HealthTimeCalendar
         history={state.balanceHistory ?? []}

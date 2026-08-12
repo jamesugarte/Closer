@@ -184,6 +184,7 @@ export function buildIncomeGrowthRecommendations(input: {
     .filter((m) => !consumed.has(m.tipKey))
     .slice(0, 3)
     .map((m) => {
+      const monthlyLift = m.monthlyLift;
       const rec: Recommendation = {
         id: input.makeId(),
         tipKey: m.tipKey,
@@ -191,8 +192,13 @@ export function buildIncomeGrowthRecommendations(input: {
         kind: "income_growth",
         title: m.title,
         description: m.description,
-        savingsAmount: m.monthlyLift,
-        estimatedDaysGained: Math.max(7, Math.round(m.monthlyLift / 5)),
+        savingsAmount: monthlyLift,
+        estimatedDaysGained: Math.max(7, Math.round(monthlyLift / 5)),
+        monthlyRecurringSavings: monthlyLift,
+        estimatedDaysGainedOngoing: Math.max(
+          28,
+          Math.round((monthlyLift * 4) / 5)
+        ),
         disruptionScore: m.disruptionScore,
         category: INCOME_GROWTH_CATEGORY,
         lifestyleImpact: m.lifestyleImpact,
