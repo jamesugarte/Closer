@@ -82,7 +82,7 @@ export function buildPortfolioOptimizationTips(input: {
     adv: assessGoalFeasibility({
       targetPrice: g.targetPrice,
       fundedAmount: g.fundedAmount,
-      optionalTargetDate: g.optionalTargetDate || g.projectedPurchaseDate,
+      optionalTargetDate: g.optionalTargetDate,
       demoToday,
       dailyContributionRate: user.dailyContributionRate,
       user,

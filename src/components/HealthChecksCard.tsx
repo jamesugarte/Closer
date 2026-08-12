@@ -32,7 +32,37 @@ export type HealthMood = {
   iconColor: string;
 };
 
-function moodFor(passCount: number, freedom: number, free: number): HealthMood {
+function moodFor(
+  passCount: number,
+  freedom: number,
+  free: number,
+  cashflowOk: boolean
+): HealthMood {
+  // Structural red cashflow can never look "Solid" / bright
+  if (!cashflowOk) {
+    if (passCount <= 1) {
+      return {
+        id: "storm",
+        Icon: CloudLightning,
+        title: "Storm mode",
+        blurb: "Protected bills first — income is below what life costs.",
+        badge: "bg-gradient-to-br from-slate-500 to-rose-500",
+        ring: "ring-rose-300/50",
+        glow: "shadow-[0_12px_28px_-10px_rgba(244,63,94,0.4)]",
+        iconColor: "text-white",
+      };
+    }
+    return {
+      id: "wobbly",
+      Icon: Leaf,
+      title: "Thin ice",
+      blurb: "Cashflow is red — earn or cut before stacking new wants.",
+      badge: "bg-gradient-to-br from-lime-300 to-amber-400",
+      ring: "ring-lime-300/50",
+      glow: "shadow-[0_12px_28px_-12px_rgba(163,230,53,0.4)]",
+      iconColor: "text-emerald-950",
+    };
+  }
   if (passCount >= 4 && freedom >= 70 && free >= 500) {
     return {
       id: "on-fire",
@@ -198,7 +228,7 @@ export function summarizeFinancialHealth(state: AppState) {
   ];
 
   const passCount = checks.filter((c) => c.ok).length;
-  const mood = moodFor(passCount, freedom, breakdown.free);
+  const mood = moodFor(passCount, freedom, breakdown.free, cashflowOk);
 
   return {
     freedom,

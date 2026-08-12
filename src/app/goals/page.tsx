@@ -78,8 +78,8 @@ function GoalRankRow({
       assessGoalFeasibility({
         targetPrice: goal.targetPrice,
         fundedAmount: goal.fundedAmount,
-        optionalTargetDate:
-          goal.optionalTargetDate || goal.projectedPurchaseDate,
+        // Only a real want-by counts as a deadline — never the pace projection
+        optionalTargetDate: goal.optionalTargetDate,
         demoToday,
         dailyContributionRate: dailyRate,
         user,

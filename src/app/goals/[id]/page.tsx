@@ -95,7 +95,7 @@ export default function GoalDetailPage() {
   const advisory = assessGoalFeasibility({
     targetPrice: goal.targetPrice,
     fundedAmount: goal.fundedAmount,
-    optionalTargetDate: goal.optionalTargetDate || goal.projectedPurchaseDate,
+    optionalTargetDate: goal.optionalTargetDate,
     demoToday: state.demoToday,
     dailyContributionRate: state.user.dailyContributionRate,
     user: state.user,

@@ -26,10 +26,13 @@ export interface GoalFeasibilityAdvisory {
   level: FeasibilityLevel;
   /** 0–100 chance-style score under constant-pace assumptions */
   likelihoodPct: number;
+  /** True when the student set a real want-by date (not a pace projection) */
+  hasDeadline: boolean;
   daysAvailable: number | null;
   monthsAvailable: number | null;
   remaining: number;
   projectedFromPace: string;
+  /** $ expected toward the goal by the want-by (capped at target) */
   fundedByDeadline: number;
   /** Base auto-save by deadline (daily rate × days) */
   savingsFromPace: number;
@@ -79,8 +82,9 @@ export function assessGoalFeasibility(input: {
 }): GoalFeasibilityAdvisory {
   const funded = input.fundedAmount ?? 0;
   const remaining = remainingAmount(funded, input.targetPrice);
-  const rate =
-    input.dailyContributionRate > 0 ? input.dailyContributionRate : 1;
+  // Honest pace: $0/day stays $0 (Jordan). Date projection still uses a
+  // 1$/day floor inside estimatedPurchaseDate so we always have a calendar pin.
+  const rate = Math.max(0, input.dailyContributionRate);
 
   const surplusRaw = surplusAvailableForNewGoal(
     input.user,
@@ -129,7 +133,7 @@ export function assessGoalFeasibility(input: {
   const daysAvailable = rawDays;
   const monthsAvailable = daysAvailable / 30.44;
 
-  // Competing goals: if not prioritized, she only gets a share of the $3/day
+  // Competing goals: if not prioritized, she only gets a share of auto-save
   const activeOthers = input.goals.filter((g) => !g.purchased);
   const priorityShare =
     input.prioritize !== false || activeOthers.length === 0
@@ -138,18 +142,25 @@ export function assessGoalFeasibility(input: {
 
   const effectiveDaily = rate * priorityShare;
   const savingsFromPace = Math.round(effectiveDaily * daysAvailable);
-  const expectedRiskBonus = expectedRiskBonusesByDeadline(
-    input.risk,
-    monthsAvailable
-  );
-  // Risk bonus only meaningfully lands on the focused/#1 goal
-  const riskBonusApplied =
-    input.prioritize !== false ? expectedRiskBonus : Math.round(expectedRiskBonus * 0.35);
+  // Risk bonuses only help close a real want-by gap — never inflate past the
+  // remaining need (that made a $200 goal look like “needs ~$300”).
+  const rawRiskBonus = hasDeadline
+    ? expectedRiskBonusesByDeadline(input.risk, monthsAvailable)
+    : 0;
+  const riskBonusPool =
+    input.prioritize !== false ? rawRiskBonus : Math.round(rawRiskBonus * 0.35);
 
   // Disposable surplus can finish the goal without waiting on auto-save
   const surplusApplied = Math.min(remaining, surplus);
-  const fundedByDeadline =
-    funded + surplusApplied + savingsFromPace + riskBonusApplied;
+  const afterSurplus = Math.max(0, remaining - surplusApplied);
+  const paceApplied = Math.min(afterSurplus, savingsFromPace);
+  const afterPace = Math.max(0, afterSurplus - paceApplied);
+  const riskBonusApplied = Math.min(afterPace, riskBonusPool);
+
+  const fundedByDeadline = Math.min(
+    input.targetPrice,
+    funded + surplusApplied + paceApplied + riskBonusApplied
+  );
   const shortfall = Math.max(0, input.targetPrice - fundedByDeadline);
   const coverage =
     input.targetPrice > 0 ? fundedByDeadline / input.targetPrice : 1;
@@ -268,18 +279,23 @@ export function assessGoalFeasibility(input: {
     surplusApplied > 0
       ? `Free-to-spend can cover ${formatMoney(surplusApplied)} of the remaining ${formatMoney(remaining)} today`
       : "No disposable surplus available beyond bills, earmarks, and risk",
-    `Pace $${rate}/day toward goals${priorityShare < 1 ? ` (≈${Math.round(priorityShare * 100)}% share if not #1)` : " as #1 preference"}`,
-    `≈$${monthlySave}/mo auto-save under that share`,
+    rate > 0
+      ? `Pace $${rate}/day toward goals${priorityShare < 1 ? ` (≈${Math.round(priorityShare * 100)}% share if not #1)` : " as #1 preference"}`
+      : "No auto-save pace yet — fund from surplus, tips, or raise daily contribution",
+    rate > 0
+      ? `≈$${monthlySave}/mo auto-save under that share`
+      : "Projected date uses a $1/day placeholder until auto-save is set",
     riskBonusApplied > 0
       ? `+≈$${riskBonusApplied} from expected quiet-month risk bonuses if accepted`
-      : "No risk-bonus credit (lower preference)",
+      : hasDeadline
+        ? "No risk-bonus credit toward this deadline"
+        : "Risk bonuses only count against a real want-by date",
     `Obligations ~$${obligationsNet}/mo after bursar aid (aid is not extra income); liquid into checking ~$${income.liquidMonthly}/mo`,
     "No new shocks beyond the existing risk cushion story",
   ];
 
   let headline: string;
   let detail: string;
-  const name = input.goalName?.trim() || "This goal";
   const byWhen = hasDeadline
     ? formatLongDate(input.optionalTargetDate!)
     : formatLongDate(projectedFromPace);
@@ -291,8 +307,10 @@ export function assessGoalFeasibility(input: {
     headline = `Fundable from free-to-spend`;
     detail = `${formatMoney(remaining)} left — surplus covers it. Move checking → goal.`;
   } else if (level === "unreachable") {
-    headline = `Unlikely by ${byWhen}`;
-    detail = `Need ${formatMoney(remaining)}; pace only gets ≈${formatMoney(fundedByDeadline)} (short ${formatMoney(shortfall)}).`;
+    headline = hasDeadline ? `Unlikely by ${byWhen}` : `Needs a funding path`;
+    detail = hasDeadline
+      ? `Need ${formatMoney(remaining)}; pace only gets ≈${formatMoney(fundedByDeadline)} (short ${formatMoney(shortfall)}).`
+      : `Still need ${formatMoney(remaining)} of ${formatMoney(input.targetPrice)} — set auto-save, move surplus, or accept earn/cut tips.`;
   } else if (level === "stretch") {
     headline = `Stretch`;
     detail = `~${Math.round(coverage * 100)}% coverage by ${byWhen}. Little room for shocks.`;
@@ -300,22 +318,29 @@ export function assessGoalFeasibility(input: {
     headline = `Doable · hits freedom`;
     detail = `Flexible cash → ${formatMoney(after.unallocated)} · freedom ${freedomBefore}→${freedomAfter}.`;
   } else if (level === "on_track") {
-    headline = `On track for ${byWhen}`;
-    detail = `$${rate}/day clears it${surplusApplied > 0 ? ` (+${formatMoney(surplusApplied)} surplus)` : ""}.`;
+    headline = hasDeadline
+      ? `On track for ${byWhen}`
+      : `On track · ~${byWhen}`;
+    detail = rate > 0
+      ? `$${rate}/day clears it${surplusApplied > 0 ? ` (+${formatMoney(surplusApplied)} surplus)` : ""}.`
+      : `Surplus / tips cover the remaining ${formatMoney(remaining)}.`;
   } else {
-    headline = `Achievable by ${byWhen}`;
+    headline = hasDeadline
+      ? `Achievable by ${byWhen}`
+      : `Achievable · ~${byWhen}`;
     detail = `~${likelihoodPct}% if pace holds.`;
   }
 
   return {
     level,
     likelihoodPct,
+    hasDeadline,
     daysAvailable: hasDeadline || remaining > 0 ? daysAvailable : null,
     monthsAvailable: hasDeadline ? Math.round(monthsAvailable * 10) / 10 : null,
     remaining,
     projectedFromPace,
     fundedByDeadline,
-    savingsFromPace,
+    savingsFromPace: paceApplied,
     expectedRiskBonus: riskBonusApplied,
     shortfall,
     freedomAtRisk,

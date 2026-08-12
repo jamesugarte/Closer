@@ -322,7 +322,10 @@ export function assessPortfolioGoalHealth(input: {
     lines.every((l) => l.okRecommendable) && monthlyGapRecommendable <= 0;
 
   let level: GoalHealthLevel;
-  if (active.length === 0) {
+  if (flow.cashflow < 0) {
+    // Structural deficit always dominates — empty lifestyle stack ≠ healthy
+    level = "red";
+  } else if (active.length === 0) {
     level = "green";
   } else if (allRec) {
     level = "green";
@@ -335,9 +338,19 @@ export function assessPortfolioGoalHealth(input: {
   // Score
   const metRec = lines.filter((l) => l.okRecommendable).length;
   const metPos = lines.filter((l) => l.okPossible).length;
+  const coveragePct =
+    flow.netObligations > 0
+      ? Math.min(1, flow.liquidMonthly / flow.netObligations)
+      : 1;
   let score = 100;
-  if (level === "green") {
-    score = Math.min(100, 78 + Math.round((metRec / Math.max(1, lines.length)) * 22));
+  if (flow.cashflow < 0) {
+    // Map income/bills coverage into a red-band score (≈5–34)
+    score = Math.max(5, Math.min(34, Math.round(coveragePct * 34)));
+  } else if (level === "green") {
+    score = Math.min(
+      100,
+      78 + Math.round((metRec / Math.max(1, lines.length)) * 22)
+    );
   } else if (level === "yellow") {
     score = Math.round(35 + (metPos / Math.max(1, lines.length)) * 40);
   } else {
@@ -351,9 +364,17 @@ export function assessPortfolioGoalHealth(input: {
   let detail: string;
   let consequence: string;
 
-  if (level === "green") {
+  if (flow.cashflow < 0) {
+    headline = "Income below bills";
+    detail = `Cashflow ${formatMoney(flow.cashflow)}/mo (${formatMoney(flow.liquidMonthly)} in − ${formatMoney(flow.netObligations)} bills). Earn / cut waste until income covers protected life.`;
+    consequence =
+      "Goal health stays red until she’s solvent — then stack wants.";
+  } else if (level === "green") {
     headline = "On track";
-    detail = `All ${active.length} goals fit with ~${formatMoney(lifestyleFloor)}/mo lifestyle left.`;
+    detail =
+      active.length === 0
+        ? "No lifestyle goals pulling on the wallet — books clear."
+        : `All ${active.length} goals fit with ~${formatMoney(lifestyleFloor)}/mo lifestyle left.`;
     consequence = `Checking stays near ${formatMoney(recSim.checkingEnd)} — about ${timePhraseForDollars(Math.max(0, recSim.checkingEnd), Math.max(8, lifestyleTypical / 22))}.`;
   } else if (level === "yellow") {
     headline = "Possible · not recommendable";
@@ -365,20 +386,24 @@ export function assessPortfolioGoalHealth(input: {
     consequence = `Locked until you approve trade-offs. Checking path ends ~${formatMoney(projectedCheckingIfPursueAll)}.`;
   }
 
-  const moves = buildTradeoffMoves({
-    lines,
-    goals: active,
-    demoToday: input.demoToday,
-    monthlyGap: monthlyGapRecommendable,
-    level,
-  });
+  const moves =
+    flow.cashflow < 0
+      ? []
+      : buildTradeoffMoves({
+          lines,
+          goals: active,
+          demoToday: input.demoToday,
+          monthlyGap: monthlyGapRecommendable,
+          level,
+        });
 
   return {
     level,
     score,
     headline,
     detail,
-    locked: level === "red",
+    // Deficit uses solvency / earn gates — don't also lock via goal-health trade-offs
+    locked: level === "red" && flow.cashflow >= 0,
     liquidMonthly: flow.liquidMonthly,
     netObligations: flow.netObligations,
     cashflowAfterBills: flow.cashflow,
