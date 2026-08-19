@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Outfit, Source_Sans_3 } from "next/font/google";
+import { Analytics } from "@vercel/analytics/next";
 import { AppProvider } from "@/context/AppContext";
 import { AppShell } from "@/components/AppShell";
 import "./globals.css";
@@ -33,6 +34,7 @@ export default function RootLayout({
         <AppProvider>
           <AppShell>{children}</AppShell>
         </AppProvider>
+        <Analytics />
       </body>
     </html>
   );
